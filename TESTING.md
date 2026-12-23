@@ -9,7 +9,7 @@ The app has two layers, and each is tested where it is cheapest to test.
 | Data logic (`core/`, `dashboard/data.py`) | pytest | Pure functions on DataFrames and SQLite. Fast, and a failure points at one function. |
 | The running dashboard | Playwright | Only a real browser shows whether the pieces work together: upload, rerun, cache, widgets. |
 
-Most checks sit in the unit layer (100 tests, about 5 seconds). The browser layer is kept small (26 tests, about two minutes) and covers user journeys rather than repeating the unit checks.
+Most checks sit in the unit layer (101 tests, about 5 seconds). The browser layer is kept small (26 tests, about two minutes) and covers user journeys rather than repeating the unit checks.
 
 Expected values are worked out by hand from `bank_export_sample.csv`, not copied from the app's output. For example, total spend of SGD 548.45 is the sum of the eleven withdrawal rows in that file.
 
@@ -42,7 +42,7 @@ On macOS or Linux, where Python is `python3`, run the browser tests as `PYTHON=p
 
 ## Defect log
 
-Defects found while writing these tests. All are fixed, and each has a regression test that fails on the old code.
+Defects 1 to 7 were found while writing these tests, and 8 on the live demo. All are fixed, and each has a regression test that fails on the old code.
 
 | # | Defect | Impact | Found by | Fix |
 | - | ------ | ------ | -------- | --- |
@@ -53,6 +53,7 @@ Defects found while writing these tests. All are fixed, and each has a regressio
 | 5 | **Two identical purchases on one day stored as one.** The deduplication hash used date, amount and description only. | Two SGD 1.09 bus rides on the same day became a single transaction, so spend was under-reported. | `test_two_identical_purchases_on_one_day_are_both_kept` | Repeats within a file get an occurrence number that is part of the hash. Re-imports still add nothing, and existing databases keep working. |
 | 6 | **App unusable on first run.** With no database the app stopped at an error before the upload box was drawn. | A fresh clone or cloud deployment could not be used without the command line. | `01-dashboard.spec.ts`: first load | Demo database is built from the sample CSV when none exists (`core/bootstrap.py`). |
 | 7 | **Budget save confirmation never shown.** The page reran immediately after displaying "Budgets successfully updated!", wiping the message before it could be seen. | The budget was saved, but the user got no feedback and could not tell whether the save had worked. | Writing `06-budgets.spec.ts`: the test had nothing on screen to wait for after pressing Save | The confirmation is stored and shown after the rerun. |
+| 8 | **App crashed for a second visitor during first start.** The app treated the database as ready as soon as its file existed, but the file appears before its tables do. | Anyone who opened the demo while another visitor's session was still building the database saw a database error or no transactions. | Restarting the live demo | The database is built under a temporary name and renamed once complete, and other visitors wait for it (`core/bootstrap.py`). |
 
 ## Known limitation
 
