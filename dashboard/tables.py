@@ -6,6 +6,8 @@ Receives pre-filtered DataFrames.
 Does no filtering itself.
 """
 
+import time
+
 import pandas as pd
 import streamlit as st
 from dashboard.data import update_merchant_category
@@ -85,6 +87,11 @@ def render_transaction_log(df: pd.DataFrame, valid_categories: list[str], db_pat
         changes_mask = edited_df["Category"] != formatted_display["Category"]
         changes_df = edited_df[changes_mask]
 
+        # Saving refreshes the page more than once, so the message is shown on
+        # every refresh in the next few seconds, not only on the first.
+        if time.time() - st.session_state.get("categories_saved_at", 0) < 5:
+            st.success("✅ Categories successfully updated in the database.")
+
         if not changes_df.empty:
             st.warning(f"You have re-categorised {len(changes_df)} transaction(s).")
             if st.button("Save Category Updates", type="primary"):
@@ -92,7 +99,7 @@ def render_transaction_log(df: pd.DataFrame, valid_categories: list[str], db_pat
                 for _, row in changes_df.iterrows():
                     update_merchant_category(db_path, row["Merchant"], row["Category"])
                 
-                st.success("✅ Categories successfully updated in the database.")
+                st.session_state["categories_saved_at"] = time.time()
                 st.rerun()
         else:
             st.caption(f"{len(display):,} rows shown")

@@ -179,6 +179,7 @@ export class DashboardPage {
 
     await expect(this.page.getByText(/You have re-categorised 1 transaction/)).toBeVisible();
     await this.page.getByRole('button', { name: 'Save Category Updates' }).click();
+    await this.expectMessageStays('Categories successfully updated in the database.');
 
     // Saving reruns the page. When the row count caption is back, the save
     // has been written and the table redrawn.
@@ -240,10 +241,24 @@ export class DashboardPage {
     await expect(cell).toHaveText(String(limit));
   }
 
-  /** Press "Save Budget Limits" and wait for the app to confirm the save. */
+  /** Press "Save Budget Limits" and check that the app confirms the save. */
   async saveBudgets(): Promise<void> {
     await this.page.getByRole('button', { name: 'Save Budget Limits' }).click();
-    await expect(this.page.getByText('Budgets successfully updated!')).toBeVisible();
+    await this.expectMessageStays('Budgets successfully updated!');
+  }
+
+  /**
+   * Assert that a message appears and is still there two seconds later.
+   *
+   * A page refresh can wipe a message just after it appears. toBeVisible on
+   * its own passes on that brief flash, so the message is checked twice. The
+   * second check does not wait: the message must already be there.
+   */
+  async expectMessageStays(text: string | RegExp): Promise<void> {
+    const message = this.page.getByText(text);
+    await expect(message).toBeVisible();
+    await this.page.waitForTimeout(2000);
+    await expect(message).toBeVisible({ timeout: 100 });
   }
 
   // ── Upload ─────────────────────────────────────────────────────────────────

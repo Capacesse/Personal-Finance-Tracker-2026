@@ -9,8 +9,8 @@ test.describe('Uploading a bank statement', () => {
     await dashboard.uploadStatement('not_a_bank_statement.csv');
 
     // Regression check: this error used to be replaced straight away by a
-    // green "Database updated successfully" message.
-    await expect(page.getByText(/Unsupported CSV format/)).toBeVisible();
+    // green "Database updated successfully" message, so it must stay on screen.
+    await dashboard.expectMessageStays(/Unsupported CSV format/);
     await expect(page.getByText(/updated successfully|Processed successfully/)).toHaveCount(0);
     await expect(dashboard.totalTransactions).toHaveText(
       new RegExp(`${SAMPLE.totalTransactions} total transactions`),

@@ -9,7 +9,7 @@ The app has two layers, and each is tested where it is cheapest to test.
 | Data logic (`core/`, `dashboard/data.py`) | pytest | Pure functions on DataFrames and SQLite. Fast, and a failure points at one function. |
 | The running dashboard | Playwright | Only a real browser shows whether the pieces work together: upload, rerun, cache, widgets. |
 
-Most checks sit in the unit layer (101 tests, about 5 seconds). The browser layer is kept small (26 tests, about two minutes) and covers user journeys rather than repeating the unit checks.
+Most checks sit in the unit layer (102 tests, about 5 seconds). The browser layer is kept small (26 tests, about two minutes) and covers user journeys rather than repeating the unit checks.
 
 Expected values are worked out by hand from `bank_export_sample.csv`, not copied from the app's output. For example, total spend of SGD 548.45 is the sum of the eleven withdrawal rows in that file.
 
@@ -38,11 +38,12 @@ On macOS or Linux, where Python is `python3`, run the browser tests as `PYTHON=p
 - **Every run starts from the same data.** `global-setup.ts` deletes the test database, and the app rebuilds it from the sample CSV on first load.
 - **Tests run one at a time, in file-name order.** They share one server and one database, and two spec files change data. The read-only specs (`01` to `03`) run first; `04` restores what it changes; `05` adds rows; `06` saves a budget and runs last.
 - **Selectors live in one place.** `e2e/pages/dashboard.ts` is a page object. Tests say what the user does; the page object knows which element to click.
+- **Messages must stay, not only appear.** A page refresh can wipe a message just after it shows, and a normal visibility check passes on that flash. `expectMessageStays` looks again two seconds later. Before it was added, the tests for defects 2 and 7 sometimes passed with the defect put back.
 - **The transaction table is a canvas.** Playwright cannot read pixels, so the tests read the hidden HTML table the grid keeps for screen readers, and edit cells by keyboard the way a keyboard user would.
 
 ## Defect log
 
-Defects 1 to 7 were found while writing these tests, and 8 on the live demo. All are fixed, and each has a regression test that fails on the old code.
+Defects 1 to 7 were found while writing these tests, 8 on the live demo and 9 in a later code review. All are fixed. Each has a regression test, checked by putting the defect back on its own and confirming that the test fails.
 
 | # | Defect | Impact | Found by | Fix |
 | - | ------ | ------ | -------- | --- |
@@ -54,6 +55,7 @@ Defects 1 to 7 were found while writing these tests, and 8 on the live demo. All
 | 6 | **App unusable on first run.** With no database the app stopped at an error before the upload box was drawn. | A fresh clone or cloud deployment could not be used without the command line. | `01-dashboard.spec.ts`: first load | Demo database is built from the sample CSV when none exists (`core/bootstrap.py`). |
 | 7 | **Budget save confirmation never shown.** The page reran immediately after displaying "Budgets successfully updated!", wiping the message before it could be seen. | The budget was saved, but the user got no feedback and could not tell whether the save had worked. | Writing `06-budgets.spec.ts`: the test had nothing on screen to wait for after pressing Save | The confirmation is stored and shown after the rerun. |
 | 8 | **App crashed for a second visitor during first start.** The app treated the database as ready as soon as its file existed, but the file appears before its tables do. | Anyone who opened the demo while another visitor's session was still building the database saw a database error or no transactions. | Restarting the live demo | The database is built under a temporary name and renamed once complete, and other visitors wait for it (`core/bootstrap.py`). |
+| 9 | **Category save confirmation wiped almost at once.** The page refreshes twice after a save, which removed the message about half a second after it appeared. | The change was saved, but the user had almost no time to see that it had worked. | Code review, while reusing the app in another project | The time of the save is remembered, and the message is shown on every refresh in the next five seconds. |
 
 ## Known limitation
 
