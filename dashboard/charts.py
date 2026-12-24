@@ -243,9 +243,10 @@ def _empty_figure(message: str) -> go.Figure:
     return fig
 
 
-def build_budget_vs_actual_chart(variance_df: pd.DataFrame) -> go.Figure:
+def build_budget_vs_actual_chart(variance_df: pd.DataFrame, months: int = 1) -> go.Figure:
     """
     Returns a grouped bar chart comparing spend against budget limits.
+    months: how many months both figures cover, shown in the title.
     """
     if variance_df.empty:
         return px.bar(title="No budget data available")
@@ -268,7 +269,8 @@ def build_budget_vs_actual_chart(variance_df: pd.DataFrame) -> go.Figure:
         color="Metric",
         barmode="group",
         orientation="h",
-        title="Budget vs Actual Spend (SGD)",
+        title="Budget vs Actual Spend (SGD)" if months == 1
+              else f"Budget vs Actual Spend over {months} months (SGD)",
         labels={"Amount": "", "category": ""},
         color_discrete_map={"Actual Spend": "#EF553B", "Budget Limit": "#A6B8C7"}
     )

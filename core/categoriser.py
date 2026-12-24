@@ -5,6 +5,8 @@ All categorisation constants and the 5-tier confidence system.
 Imported by etl.py (persistent mode) and app.py (session mode).
 """
 
+import re
+
 # ── Generic codes ─────────────────────────────────────────────────────────────
 GENERIC_CODES: frozenset[str] = frozenset({
     "MST", "POS", "NETS", "BAT", "DEP", "WDL", "AWL", "CCCC",
@@ -29,6 +31,7 @@ MERCHANT_CATEGORY_MAP: dict[str, str] = {
     # ── Food & Drink ──────────────────────────────────────────────────────────
     "grab food":         "Food & Drink",
     "grabfood":          "Food & Drink",
+    "grab*food":         "Food & Drink",
     "food panda":        "Food & Drink",
     "foodpanda":         "Food & Drink",
     "fp*food panda":     "Food & Drink",
@@ -256,8 +259,24 @@ def categorise(
 
 
 def _keyword_match(description: str) -> str:
-    desc_lower = description.lower()
     for keyword, category in MERCHANT_CATEGORY_MAP.items():
-        if keyword in desc_lower:
+        if mentions(description, keyword):
             return category
     return "Uncategorised"
+
+
+def mentions(text: str, keyword: str) -> bool:
+    """
+    Does the text contain this keyword, ignoring case?
+
+    Short keywords turn up inside other words by accident, so they are
+    stricter. Up to five letters, a keyword must start a word: "esso" is not
+    in "nespresso". Up to three, it must be the whole word: "ntu" is not in
+    "century". Longer keywords may be anywhere, because banks run words
+    together, as in "NTUCFAIRPRICE".
+    """
+    text, keyword = text.lower(), keyword.lower().strip()
+    if len(keyword) > 5:
+        return keyword in text
+    end = "(?![a-z])" if len(keyword) <= 3 else ""
+    return re.search(f"(?<![a-z]){re.escape(keyword)}{end}", text) is not None

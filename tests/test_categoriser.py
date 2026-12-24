@@ -62,6 +62,10 @@ class TestKeywordOrdering:
     def test_grab_food_is_food_not_transport(self, code_cache):
         assert categorise(None, "GRAB FOOD ORDER", -15.0, code_cache) == "Food & Drink"
 
+    def test_grab_food_with_a_star_is_food_too(self, code_cache):
+        """Defect 17: this was filed under Transport."""
+        assert categorise("MST", "GRAB*FOOD SI SGP 05JAN", -15.0, code_cache) == "Food & Drink"
+
     def test_bare_grab_is_transport(self, code_cache):
         assert categorise(None, "GRAB", -15.0, code_cache) == "Transport"
 
@@ -73,6 +77,36 @@ class TestKeywordOrdering:
 
     def test_keyword_match_is_case_insensitive(self, code_cache):
         assert categorise(None, "netflix.com", -15.98, code_cache) == "Subscriptions"
+
+
+class TestShortKeywords:
+    """Defect 24: short keywords matched by accident inside other words."""
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "CENTURY SQUARE",      # ntu, was Education
+            "DEPOSIT REFUND",      # sit, was Education
+            "VENUS BEAUTY",        # nus, was Education
+            "NESPRESSO BOUTIQUE",  # esso, was Transport
+            "SPCA DONATION",       # spc, was Transport
+        ],
+    )
+    def test_keyword_inside_another_word_does_not_count(self, description, code_cache):
+        assert categorise(None, description, -10.0, code_cache) == "Uncategorised"
+
+    @pytest.mark.parametrize(
+        "description, expected",
+        [
+            ("NUS CO-OP", "Education"),
+            ("KFC-JURONG", "Food & Drink"),
+            ("ESSO TAMPINES", "Transport"),
+            ("IKEASG", "Shopping"),              # short, but starts the word
+            ("NTUCFAIRPRICE", "Food & Drink"),   # long, so it may be anywhere
+        ],
+    )
+    def test_real_mentions_still_count(self, description, expected, code_cache):
+        assert categorise(None, description, -10.0, code_cache) == expected
 
 
 class TestSampleCoverage:

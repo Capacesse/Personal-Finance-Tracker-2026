@@ -22,6 +22,9 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from core.categoriser import categorise
+from core.loader import build_code_cache
+
 # ── Categories that distort pure "spending" views ─────────────────────────────
 EXCLUDE_FROM_SPEND: list[str] = [
     "Income",
@@ -83,12 +86,37 @@ def load_all_transactions(db_path: str) -> pd.DataFrame:
         conn,
         parse_dates=["transaction_date"],
     )
+    df["category"] = _category_per_transaction(df, build_code_cache(conn))
     conn.close()
 
     df["month"]      = df["transaction_date"].dt.to_period("M").astype(str)
     df["day"]        = df["transaction_date"].dt.day
     df["is_expense"] = df["amount"] < 0
     return df
+
+
+def _category_per_transaction(df: pd.DataFrame, code_cache: dict[str, str]) -> pd.Series:
+    """
+    The category of each transaction.
+
+    The database keeps one category per merchant: the one its first
+    transaction was given, until the user picks another. But one merchant can
+    need several, such as a friend you pay and who also pays you. So every
+    transaction is put through the category rules again, and the stored
+    category is only used where the user has changed it.
+    """
+    by_rule = pd.Series(
+        [
+            categorise(code, description, amount, code_cache)
+            for code, description, amount in zip(df["transaction_code"], df["description"], df["amount"])
+        ],
+        index=df.index,
+        dtype="str",
+    )
+    is_first = df["transaction_id"] == df.groupby("merchant")["transaction_id"].transform("min")
+    first_rule = dict(zip(df.loc[is_first, "merchant"], by_rule[is_first]))
+    changed_by_user = df["category"] != df["merchant"].map(first_rule)
+    return df["category"].where(changed_by_user, by_rule)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -248,6 +276,21 @@ def load_budgets(db_path: str) -> pd.DataFrame:
     return df
 
 
+def add_missing_budget_rows(df_budgets: pd.DataFrame, categories: list[str]) -> pd.DataFrame:
+    """
+    Give every category a row, with a limit of 0 if none has been saved.
+
+    Without this, a category that first appears after budgets were saved would
+    never get a row, and the user could not set a limit for it.
+    """
+    saved = set(df_budgets["category"])
+    rows = df_budgets[["category", "monthly_limit"]].to_dict("records")
+    rows += [{"category": c, "monthly_limit": 0.0} for c in categories if c not in saved]
+    return pd.DataFrame(rows, columns=["category", "monthly_limit"]).astype(
+        {"category": "str", "monthly_limit": "float64"}
+    )
+
+
 def save_budgets(db_path: str, df_budgets: pd.DataFrame) -> None:
     """
     Overwrites the Budgets table with updated limits from the UI.
@@ -261,10 +304,17 @@ def save_budgets(db_path: str, df_budgets: pd.DataFrame) -> None:
     st.cache_data.clear()
 
 
-def get_budget_variance(df_expenses: pd.DataFrame, df_budgets: pd.DataFrame) -> pd.DataFrame:
+def get_budget_variance(
+    df_expenses: pd.DataFrame, df_budgets: pd.DataFrame, months: int = 1
+) -> pd.DataFrame:
     """
     Merges actual spend with budget limits for comparison.
+
+    Limits are per month, so they are multiplied by the number of months that
+    df_expenses covers.
     """
+    df_budgets = df_budgets.assign(monthly_limit=df_budgets["monthly_limit"] * months)
+
     # Get current spend per category
     cat_df = agg_by_category(df_expenses)
     

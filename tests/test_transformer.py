@@ -31,6 +31,11 @@ class TestDates:
             ("02/01/2025", "2025-01-02"),   # day-first with slashes
             ("02-01-2025", "2025-01-02"),   # day-first with dashes
             ("02 Jan 2025", "2025-01-02"),  # DBS statement style
+            ("2 January 2025", "2025-01-02"),
+            ("02-Jan-25", "2025-01-02"),
+            ("02/01/25", "2025-01-02"),
+            ("02/01/2025 10:30", "2025-01-02"),  # a time of day is ignored
+            ("2025-01-02T10:30:00", "2025-01-02"),
             ("15/01/2025", "2025-01-15"),   # day > 12, no ambiguity
             ("2025-12-31", "2025-12-31"),   # ISO at year end
         ],
@@ -38,6 +43,29 @@ class TestDates:
     def test_supported_date_formats(self, raw, expected):
         df = run_transform(f"{raw},FAIRPRICE,10.00,,POS")
         assert df.iloc[0]["transaction_date"] == expected
+
+    @pytest.mark.parametrize("raw", ["2025/01/05", "2025/1/5", "2025.01.05", "2025-1-5", "20250105"])
+    def test_year_first_dates_are_never_read_as_day_first(self, raw):
+        """Defect 16: only YYYY-MM-DD was protected. These became 1 May."""
+        df = run_transform(f"{raw},FAIRPRICE,10.00,,POS")
+        assert df.iloc[0]["transaction_date"] == "2025-01-05"
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "12/31/2025",   # month first: was silently read as 31 December
+            "2025/13/01",
+            "2025-02-30",
+            "2025",         # was read as 1 January
+            "Jan 2025",
+            "06/03",        # no year: made the app reject the whole file
+        ],
+    )
+    def test_date_that_does_not_fit_is_reported_not_guessed(self, raw):
+        """Defect 21."""
+        df = run_transform(f"{raw},FAIRPRICE,1.00,,POS", "2025-01-05,SPOTIFY,9.99,,MST")
+        assert df["description"].tolist() == ["SPOTIFY"]
+        assert df.attrs["left_out"] == [2]
 
     def test_row_with_unreadable_date_is_left_out_and_reported(self):
         df = run_transform(
@@ -108,10 +136,14 @@ class TestMerchantNames:
             ("FAIRPRICE XTRA JURONG SI SGP 02JAN 5264-7110-0000-0000 000000", "FAIRPRICE"),
             ("NTUC FAIRPRICE CO-OP", "FAIRPRICE"),
             ("FAIRPRICE FINEST BUKIT TIMAH", "FAIRPRICE"),
+            ("SP GROUP SI SGP 05JAN 5264-7110-0000-0000 000000", "SINGAPORE POWER"),  # defect 22
             # Reference codes are stripped
             ("GRAB* GPC-000000000000 SI SGP 05JAN 5264-7110-0000-0000 000000", "GRAB"),
+            ("GRAB*A-0EXAMPLE0 SI SGP 05JAN 5264-7110-0000-0000 000000", "GRAB"),
             ("FP*FOOD PANDA SINGAPORE SGP 15JAN 5264-7110-0000-0000 000000", "FOOD PANDA"),
             ("GOOGLE*YOUTUBEPREMIUM SI SGP 11JAN 5264-7110-0000-0000 000000", "YOUTUBE PREMIUM"),
+            # A word is not a reference code (defect 17: this became "GRAB OOD")
+            ("GRAB*FOOD SI SGP 05JAN 5264-7110-0000-0000 000000", "GRAB FOOD"),
         ],
     )
     def test_normalise_merchant(self, description, expected):

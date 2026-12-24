@@ -2,14 +2,15 @@
 
 ## Approach
 
-The app has two layers, and each is tested where it is cheapest to test.
+The app is tested at three levels. Each check sits at the cheapest level that can catch the problem.
 
-| Layer | Tested with | Why |
+| Level | Tested with | Why |
 | ----- | ----------- | --- |
 | Data logic (`core/`, `dashboard/data.py`) | pytest | Pure functions on DataFrames and SQLite. Fast, and a failure points at one function. |
+| The whole page, without a browser | pytest with Streamlit's own test tool (`tests/test_app.py`) | Runs the page as a visitor would, in about a second. Suits checks such as "this filter does not crash the page". |
 | The running dashboard | Playwright | Only a real browser shows whether the pieces work together: upload, rerun, cache, widgets. |
 
-Most checks sit in the unit layer (118 tests, about 5 seconds). The browser layer is kept small (27 tests, about two minutes) and covers user journeys rather than repeating the unit checks.
+Most checks run without a browser (165 tests, about 10 seconds). The browser suite is kept small (28 tests, about two minutes) and covers user journeys rather than repeating the other checks.
 
 Expected values are worked out by hand from `bank_export_sample.csv`, not copied from the app's output. For example, total spend of SGD 548.45 is the sum of the eleven withdrawal rows in that file.
 
@@ -36,14 +37,14 @@ On macOS or Linux, where Python is `python3`, run the browser tests as `PYTHON=p
 
 - **The suite starts and stops the app itself** (`global-setup.ts`) on port 8601, pointed at a throwaway database in `e2e/.tmp/`. A real `finance.db` is never touched. Server output is written to `e2e/.tmp/server.log`.
 - **Every run starts from the same data.** `global-setup.ts` deletes the test database, and the app rebuilds it from the sample CSV on first load.
-- **Tests run one at a time, in file-name order.** They share one server and one database, and two spec files change data. The read-only specs (`01` to `03`) run first; `04` restores what it changes; `05` adds rows; `06` saves a budget and runs last.
+- **Tests run one at a time, in file-name order.** They share one server and one database, and the later spec files change data. The read-only specs (`01` to `03`) run first; `04` restores what it changes; `05` adds rows; `06` saves a budget; `07` adds an unknown merchant and runs last.
 - **Selectors live in one place.** `e2e/pages/dashboard.ts` is a page object. Tests say what the user does; the page object knows which element to click.
 - **Messages must stay, not only appear.** A page refresh can wipe a message just after it shows, and a normal visibility check passes on that flash. `expectMessageStays` looks again two seconds later. Before it was added, the tests for defects 2 and 7 sometimes passed with the defect put back.
 - **The transaction table is a canvas.** Playwright cannot read pixels, so the tests read the hidden HTML table the grid keeps for screen readers, and edit cells by keyboard the way a keyboard user would.
 
 ## Defect log
 
-Defects 1 to 7 were found while writing these tests, 8 on the live demo, 9 in a later code review, and 10 and 11 by working through a written test plan. All are fixed. Each has a regression test, checked by putting the defect back on its own and confirming that the test fails.
+Defects 1 to 7 were found while writing these tests, 8 on the live demo, 9 in a later code review, and 10 and 11 by working through a written test plan. Defects 12 to 24 came from an experiment: AI agents were each asked to write a test suite for this app, without seeing these tests, this log or each other's work. The first two agents found 12 to 20. Ten more then worked on the version with those fixed, and found 21 to 24. All are fixed. Each has a regression test, checked by putting the defect back on its own and confirming that the test fails.
 
 | # | Defect | Impact | Found by | Fix |
 | - | ------ | ------ | -------- | --- |
@@ -58,10 +59,27 @@ Defects 1 to 7 were found while writing these tests, 8 on the live demo, 9 in a 
 | 9 | **Category save confirmation wiped almost at once.** The page refreshes twice after a save, which removed the message about half a second after it appeared. | The change was saved, but the user had almost no time to see that it had worked. | Code review, while reusing the app in another project | The time of the save is remembered, and the message is shown on every refresh in the next five seconds. |
 | 10 | **Unreadable rows dropped without a word.** An amount such as 1,234.50 could not be read because of its comma. It counted as zero, and the row was dropped. Rows with an unreadable date were dropped too. | Transactions could go missing while the app reported success. | Working through a written test plan | Thousands commas are read. Any row that still cannot be read is left out, and the user is told which lines to fix. Uploading the corrected file adds only those rows. |
 | 11 | **Internal error for some files that cannot be imported,** such as a statement with headings but no transactions. | The user saw "Cannot set a DataFrame with multiple columns to the single column transaction_hash" instead of a reason. | Working through a written test plan | These files are rejected with a reason, such as "This file has no transactions to import." |
+| 12 | **Page crashed when there was no spending to show.** Two empty charts were identical, so Streamlit gave them the same ID. | Selecting only the Income category, or opening a database with only income, showed an error instead of the dashboard. | Both AI-written suites | Every chart has its own key, and an empty budget table keeps its column types. |
+| 13 | **Log search read its text as a pattern.** | Searching for `(` crashed the page, and `GOOGLE*YOUTUBE` found nothing although it was in the log. | Both AI-written suites | The text is searched for exactly as typed. |
+| 14 | **New categories could not get a budget.** Once budgets had been saved, the table listed only the categories saved then. | A category that first appeared in a later statement had no row, so no limit could be set for it. | Both AI-written suites | Every spending category gets a row. Saved limits are kept. |
+| 15 | **Log closed when the last uncategorised merchant was given a category.** The table above it disappeared at that moment, which moved the log and reset it. | The change was saved, but the log snapped shut and hid the confirmation. | Both AI-written suites | The section above keeps its place on the page. |
+| 16 | **Other year-first dates read as day-first.** Defect 1 was only fixed for dates written like `2025-01-05`. `2025/01/05`, `2025.01.05` and `20250105` still became 1 May. | Such a statement was imported with day and month swapped, without a warning. | One AI-written suite | Any date that starts with the year is read as year, month, day. |
+| 17 | **Grab descriptions cut in the wrong place.** The clean-up removed the letters A to F as if they were part of a reference code, so `GRAB*FOOD` became `GRAB OOD`. | GrabFood orders were filed under Transport. Rides with a reference starting with `A-` kept most of it in the name, so every ride was a separate merchant. | One AI-written suite | A Grab reference must contain a digit, and `GRAB*FOOD` is recognised as food. |
+| 18 | **182 transaction codes never recognised.** The bank lists some codes together, such as `ACO / ACOE`, and each group was read as one long code. | Payments with these codes relied on a keyword match, or stayed uncategorised. | One AI-written suite | Every code in a group is stored on its own. |
+| 19 | **One month's budget compared with several months of spending.** | With two or more months selected, categories looked over budget when they were not. | One AI-written suite | The limit is multiplied by the number of months shown, and the chart title says how many. |
+| 20 | **The first transfer with a person decided all later ones.** A category belongs to a merchant and was set by the first transaction. | Paying a friend who had paid you before was filed as income. | Both AI-written suites | Every transaction is put through the category rules, and the merchant's stored category is only used where the user has changed it. The first fix covered transfers only, which six of the ten later suites pointed out: a purchase from someone who once paid you was still hidden from spending. |
+| 21 | **Impossible dates guessed instead of reported.** `12/31/2025` was read month first and `2025` became 1 January. A date without a year, such as `06/03`, made the app reject the whole file. | A statement in another date format was imported with some dates right and others swapped, without a warning. | 6 of 10 AI-written suites | Only a fixed list of date formats is accepted. Any other date is reported as unreadable. |
+| 22 | **SP Group not recognised as Singapore Power.** The clean-up removed the word "GROUP" before the shop names were looked up. | One company appeared as two merchants. | 3 of 10 AI-written suites | Names are looked up before words are removed. |
+| 23 | **Every insurance code filed under Government & CPF.** The keyword `ura`, a government agency, was found inside the word "insurance". | Insurance payments were counted in the wrong category, for all 12 insurance codes. | 3 of 10 AI-written suites | A short keyword must be a word of its own. |
+| 24 | **Short keywords matched inside shop names.** | A purchase at CENTURY SQUARE was Education because of `ntu`, and one at NESPRESSO was Transport because of `esso`. | 1 of 10 AI-written suites | The same rule as for defect 23, now shared by both keyword lists. |
 
-## Known limitation
+## Known limitations
 
 **A row that a bank export genuinely duplicates is now counted twice.** Keeping identical same-day purchases (defect 5) means the pipeline can no longer tell a real repeat purchase from a faulty export that lists one transaction twice. Real repeat purchases are common and faulty exports are not, so the pipeline keeps both and logs how many repeats it saw.
+
+**Some merchant names keep a reference number,** such as `SPOTIFY P1D2E3F4`. If the number changes every month, each payment counts as a different merchant.
+
+**The line numbers in an upload warning can be too low** when a description earlier in the file contains a line break.
 
 ## Not covered
 

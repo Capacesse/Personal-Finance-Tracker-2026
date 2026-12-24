@@ -19,6 +19,8 @@ import logging
 import argparse
 from pathlib import Path
 
+from core.categoriser import mentions
+
 log = logging.getLogger(__name__)
 
 # ── Category assignment rules ─────────────────────────────────────────────────
@@ -148,7 +150,7 @@ CATEGORY_RULES: list[tuple[list[str], str]] = [
       "kopitiam", "hawker"],                                "Food & Drink"),
 
     # ── Shopping ─────────────────────────────────────────────────────────────
-    (["point-of-sale", "point of sale", "nets", "debit card transaction",
+    (["point-of-sale", "point of sale", "nets", "homenets", "debit card transaction",
       "e-commerce", "purchase", "cirrus purchase",
       "ikea", "isetan", "duty free", "aldo",
       "cash converters", "gnc"],                            "Shopping"),
@@ -169,9 +171,8 @@ def _assign_category(description: str) -> str:
     Return the best-matching category name for a given DBS code description.
     Applies CATEGORY_RULES in order; returns 'Uncategorised' if nothing matches.
     """
-    desc_lower = description.lower()
     for keywords, category in CATEGORY_RULES:
-        if any(kw in desc_lower for kw in keywords):
+        if any(mentions(description, keyword) for keyword in keywords):
             return category
     return "Uncategorised"
 
@@ -209,7 +210,13 @@ def parse_codes_file(filepath: str) -> dict[str, str]:
         # (heuristic: real codes are short and contain no lowercase letters
         #  after the first character, OR are known merchant-style codes)
         if code and desc:
-            codes[code] = desc
+            if " / " in code:
+                # "ACO / ACOE" is two codes that share one description. If one
+                # of them also has a line of its own, that line is kept.
+                for single_code in code.split(" / "):
+                    codes.setdefault(single_code.strip(), desc)
+            else:
+                codes[code] = desc
         i += 2
 
     log.info("Parsed %d transaction codes from %s", len(codes), filepath)

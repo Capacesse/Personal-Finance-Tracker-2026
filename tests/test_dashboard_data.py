@@ -8,6 +8,7 @@ import pytest
 
 from dashboard.data import (
     FilterState,
+    add_missing_budget_rows,
     agg_by_category,
     agg_category_share,
     agg_cumulative_spend,
@@ -20,6 +21,8 @@ from dashboard.data import (
     save_budgets,
     update_merchant_category,
 )
+from dashboard.filters import _ingest_upload
+from tests.conftest import make_csv
 
 ALL_CATEGORIES = [
     "Cash Withdrawals", "Food & Drink", "Health & Wellness", "Income",
@@ -52,6 +55,43 @@ class TestLoading:
         assert len(df_all) == 13
         assert {"month", "day", "is_expense"} <= set(df_all.columns)
         assert set(df_all["month"]) == {"2025-01"}
+
+
+    @pytest.mark.parametrize("first_row", ["received", "paid"])
+    def test_direction_decides_the_category_of_each_transfer(self, loaded_db, first_row):
+        """
+        Defect 20: the first transfer with a person decided the category of all
+        later ones, so paying a friend who had paid you before was "Income".
+        """
+        received = "2025-02-01,ALEX TAN,,20.00,ICT"
+        paid = "2025-02-02,ALEX TAN,50.00,,ICT"
+        rows = [received, paid] if first_row == "received" else [paid, received]
+        _ingest_upload(make_csv(*rows), loaded_db)
+
+        load_all_transactions.clear()
+        df = load_all_transactions(loaded_db)
+        alex = df[df["merchant"] == "ALEX TAN"].set_index("amount")["category"].to_dict()
+        assert alex == {20.0: "Income", -50.0: "PayNow & FAST"}
+
+    def test_purchase_counts_as_spending_even_if_the_merchant_once_paid_you(self, loaded_db):
+        """Defect 20 again: the purchase was filed as Income and hidden from spending."""
+        _ingest_upload(
+            make_csv("2025-02-01,LIM BAKERY,,20.00,ICT", "2025-02-02,LIM BAKERY,8.00,,POS"), loaded_db
+        )
+        load_all_transactions.clear()
+        df = load_all_transactions(loaded_db)
+        spending = get_expense_view(df, state(selected_months=["2025-02"]))
+        assert spending[["merchant", "amount", "category"]].values.tolist() == [
+            ["LIM BAKERY", -8.0, "Food & Drink"]
+        ]
+
+    def test_category_chosen_by_the_user_applies_to_both_directions(self, loaded_db):
+        _ingest_upload(
+            make_csv("2025-02-01,ALEX TAN,,20.00,ICT", "2025-02-02,ALEX TAN,50.00,,ICT"), loaded_db
+        )
+        update_merchant_category(loaded_db, "ALEX TAN", "Food & Drink")
+        df = load_all_transactions(loaded_db)
+        assert set(df.loc[df["merchant"] == "ALEX TAN", "category"]) == {"Food & Drink"}
 
 
 class TestFilteredViews:
@@ -117,6 +157,20 @@ class TestBudgets:
         save_budgets(loaded_db, budgets)
         loaded = load_budgets(loaded_db).set_index("category")["monthly_limit"].to_dict()
         assert loaded == {"Food & Drink": 100.0, "Transport": 20.0}
+
+    def test_missing_categories_get_a_row_and_saved_limits_are_kept(self):
+        saved = pd.DataFrame({"category": ["Transport"], "monthly_limit": [30.0]})
+        table = add_missing_budget_rows(saved, ["Transport", "Utilities"])
+        assert table.to_dict("list") == {
+            "category": ["Transport", "Utilities"],
+            "monthly_limit": [30.0, 0.0],
+        }
+
+    def test_limits_are_multiplied_by_the_number_of_months(self, df_all):
+        budgets = pd.DataFrame({"category": ["Transport"], "monthly_limit": [20.0]})
+        spending = get_expense_view(df_all, state())
+        row = get_budget_variance(spending, budgets, months=3).set_index("category").loc["Transport"]
+        assert row["remaining"] == pytest.approx(27.30)   # 3 x 20.00 - 32.70
 
     def test_variance_flags_overspent_category_first(self, df_all):
         budgets = pd.DataFrame(

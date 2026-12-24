@@ -8,6 +8,7 @@ Accepts a file path (str) or any file-like object (BytesIO from Streamlit).
 import hashlib
 import logging
 import re
+from datetime import datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Union
@@ -243,31 +244,33 @@ def describe_lines(lines: list[int]) -> str:
     return f"lines {', '.join(map(str, lines[:-1]))} and {lines[-1]}"
 
 
-_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+# Every date format that is accepted. Anything else is reported as unreadable,
+# because a guess could swap the day and the month without anyone noticing.
+_DATE_FORMATS = (
+    "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d",               # 2025-01-31, 2025/1/31
+    "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y",               # 31/01/2025
+    "%d/%m/%y", "%d-%m-%y",                           # 31/01/25
+    "%d %b %Y", "%d-%b-%Y", "%d %B %Y",               # 31 Jan 2025, 31 January 2025
+    "%d %b %y", "%d-%b-%y",                           # 31 Jan 25
+)
+
+
+def _parse_date(text: str) -> datetime | None:
+    """Read one date. Unless the year comes first, the day does, as Singapore banks write it."""
+    text = re.split(r"[ T]\d{1,2}:", text)[0]  # ignore a time of day
+    if re.fullmatch(r"\d{8}", text):          # 20250131
+        text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    for date_format in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text, date_format)
+        except ValueError:
+            continue
+    return None
 
 
 def _parse_dates(raw: pd.Series) -> pd.Series:
-    """
-    Parse bank statement dates.
-
-    ISO dates (YYYY-MM-DD) are unambiguous and are parsed as written.
-    Everything else is treated as day-first (02/01/2025 = 2 January), which
-    is how Singapore banks write dates.
-
-    The two cases must be handled separately: applying dayfirst=True to an
-    ISO string makes pandas read 2025-01-02 as 1 February.
-    """
-    raw = raw.astype(str).str.strip()
-    is_iso = raw.str.match(_ISO_DATE)
-
-    parsed = pd.Series(pd.NaT, index=raw.index, dtype="datetime64[ns]")
-    parsed[is_iso] = pd.to_datetime(
-        raw[is_iso].str[:10], format="%Y-%m-%d", errors="coerce"
-    )
-    parsed[~is_iso] = pd.to_datetime(
-        raw[~is_iso], format="mixed", dayfirst=True, errors="coerce"
-    )
-    return parsed
+    """Parse a column of dates. Those that cannot be read become NaT."""
+    return pd.to_datetime(raw.astype(str).str.strip().map(_parse_date))
 
 
 # 1,234.50 but not 12,50: a comma is only removed where it marks thousands.
@@ -316,8 +319,10 @@ def _normalise_merchant(description: str) -> str:
     # 1. Strip the standard DBS card terminal suffix (e.g., " SI SGP 02JAN 5264...")
     name = re.sub(r'\s+(SI )?SGP\s+\d{2}[A-Z]{3}.*$', '', name)
 
-    # 2. Strip Grab/FoodPanda/Google hex codes and prefixes
-    name = re.sub(r'^GRAB\*\s*(GPC-)?[A-F0-9]+\s*', 'GRAB ', name)
+    # 2. Strip Grab/FoodPanda/Google reference codes and prefixes.
+    #    A Grab reference always contains a digit, so a word such as FOOD is kept.
+    name = name.replace('GRAB*FOOD', 'GRAB FOOD')
+    name = re.sub(r'^GRAB\*\s*(GPC-\S+|(?=\S*\d)[A-Z0-9-]+)', 'GRAB ', name)
     name = name.replace('FP*FOOD PANDA', 'FOOD PANDA')
     name = name.replace('GOOGLE*YOUTUBEPREMIUM', 'YOUTUBE PREMIUM')
     name = re.sub(r'\s+SG\s*$', '', name)
@@ -330,16 +335,16 @@ def _normalise_merchant(description: str) -> str:
     name = _REF_PREFIX.sub("", name)
     name = _REF_SUFFIX.sub("", name)
 
-    # 4. Existing logic: Noise tokens
-    for token in _NOISE_TOKENS:
-        name = name.replace(token, "")
-
-    # 5. Existing logic: Whitespace + length cap
-    name = _WHITESPACE.sub(" ", name).strip()[:45]
-
-    # 6. Existing logic: Alias resolution
+    # 4. Alias resolution. This comes before the noise tokens are removed,
+    #    because some aliases contain one ("SP GROUP").
+    name = _WHITESPACE.sub(" ", name).strip()
     for alias, canonical in MERCHANT_ALIASES.items():
         if alias in name:
             return canonical
 
-    return name
+    # 5. Existing logic: Noise tokens
+    for token in _NOISE_TOKENS:
+        name = name.replace(token, "")
+
+    # 6. Existing logic: Whitespace + length cap
+    return _WHITESPACE.sub(" ", name).strip()[:45]

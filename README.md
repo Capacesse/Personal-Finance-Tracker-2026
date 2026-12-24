@@ -76,7 +76,7 @@ A 5-tier confidence system assigns every transaction a budget category. Higher t
 | **4**  | Generic code fallback            | `POS` at unknown merchant → `Shopping`                 |
 | **5**  | Default                          | → `Uncategorised`                                      |
 
-The engine is seeded with all **814 official DBS/POSB transaction codes**, cross-referenced against a custom keyword map of 80+ Singapore merchants across 12 categories.
+The engine is seeded with all **928 official DBS/POSB transaction codes**, cross-referenced against a custom keyword map of 80+ Singapore merchants across 12 categories.
 
 **Why no bare `"grab"` keyword?** DBS uses identical description formats for both GrabFood and Grab rides (`GRAB* GPC-XXXXXXXXX SI SGP`). A bare substring match would incorrectly collapse both into one category. The engine instead treats unresolvable ambiguous transactions as `Transport` (the safer default) while preserving `"grab food"` and `"grabfood"` as specific Food & Drink matches.
 
@@ -92,7 +92,7 @@ Categories ──< Merchants ──< Transactions >── TransactionCodes
 
 - `Categories` — budget categories (Food & Drink, Transport, etc.)
 - `Merchants` — canonical merchant names, each linked to one category
-- `TransactionCodes` — all 814 DBS codes with their category mappings
+- `TransactionCodes` — all 928 DBS codes with their category mappings
 - `Transactions` — one row per transaction, with a `UNIQUE` hash constraint
 - `v_transactions_full` — pre-joined view for dashboard queries
 
@@ -205,8 +205,8 @@ The project has two automated test suites, both run by GitHub Actions on every p
 
 | Suite | Tool | Tests | What it checks |
 | ----- | ---- | ----- | -------------- |
-| Unit | pytest | 118 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup |
-| Browser | Playwright (TypeScript) | 27 | The running dashboard in Chromium: KPI values, sidebar filters, search, CSV export, category editing, statement upload, budget editor |
+| Unit | pytest | 165 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup, and the whole page without a browser |
+| Browser | Playwright (TypeScript) | 28 | The running dashboard in Chromium: KPI values, sidebar filters, search, CSV export, category editing, statement upload, budget editor |
 
 ```bash
 # Unit tests
@@ -220,7 +220,7 @@ npx playwright install chromium
 npx playwright test
 ```
 
-Testing has uncovered eleven defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
+Testing has uncovered 24 defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
 
 ---
 

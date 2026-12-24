@@ -44,9 +44,10 @@ def render_transaction_log(df: pd.DataFrame, valid_categories: list[str], db_pat
             
         display = df.sort_values("transaction_date", ascending=False).copy()
         if search:
+            # regex=False: characters such as ( and * are searched for as typed
             mask = (
-                display["merchant"].str.contains(search, case=False, na=False)
-                | display["description"].str.contains(search, case=False, na=False)
+                display["merchant"].str.contains(search, case=False, na=False, regex=False)
+                | display["description"].str.contains(search, case=False, na=False, regex=False)
             )
             display = display[mask]
 
