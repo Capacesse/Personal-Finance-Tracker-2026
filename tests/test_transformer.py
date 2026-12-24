@@ -5,8 +5,8 @@ Transform step: dates, amounts, merchant names, hashes, input validation.
 import pandas as pd
 import pytest
 
-from core.transformer import _compute_hash, _normalise_merchant
-from tests.conftest import run_transform
+from core.transformer import _compute_hash, _normalise_merchant, describe_lines
+from tests.conftest import DBS_HEADER, run_transform
 
 
 # ── Dates ─────────────────────────────────────────────────────────────────────
@@ -39,13 +39,13 @@ class TestDates:
         df = run_transform(f"{raw},FAIRPRICE,10.00,,POS")
         assert df.iloc[0]["transaction_date"] == expected
 
-    def test_unparseable_date_row_is_dropped(self):
+    def test_row_with_unreadable_date_is_left_out_and_reported(self):
         df = run_transform(
             "not a date,FAIRPRICE,10.00,,POS",
             "2025-01-05,SPOTIFY,9.99,,MST",
         )
-        assert len(df) == 1
-        assert df.iloc[0]["description"] == "SPOTIFY"
+        assert df["description"].tolist() == ["SPOTIFY"]
+        assert df.attrs["left_out"] == [2]  # line 1 of the file is the heading
 
 
 # ── Amounts ───────────────────────────────────────────────────────────────────
@@ -58,6 +58,27 @@ class TestAmounts:
     def test_deposit_is_positive(self):
         df = run_transform("2025-01-07,SALARY CREDIT,,3500.00,IBG")
         assert df.iloc[0]["amount"] == pytest.approx(3500.00)
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("1,234.50", -1234.50),
+            ("12,345,678.90", -12345678.90),
+            ("1,000", -1000.00),
+        ],
+    )
+    def test_thousands_commas_are_read(self, raw, expected):
+        df = run_transform(f'2025-01-02,LAPTOP,"{raw}",,POS')
+        assert df.iloc[0]["amount"] == pytest.approx(expected)
+
+    @pytest.mark.parametrize("raw", ["12.3.4", "abc", "12,50", "1,23,456"])
+    def test_unreadable_amount_is_left_out_and_reported(self, raw):
+        df = run_transform(
+            "2025-01-02,SPOTIFY,9.99,,MST",
+            f'2025-01-03,FAIRPRICE,"{raw}",,POS',
+        )
+        assert df["description"].tolist() == ["SPOTIFY"]
+        assert df.attrs["left_out"] == [3]
 
     def test_zero_amount_row_is_dropped(self):
         df = run_transform(
@@ -186,6 +207,30 @@ class TestInputValidation:
         with pytest.raises(ValueError, match="deposit"):
             run_transform("2025-01-02,FAIRPRICE,45.30,POS", header=header)
 
+    def test_statement_without_transactions_says_so(self):
+        with pytest.raises(ValueError, match="no transactions to import"):
+            run_transform()
+
+    def test_error_names_the_lines_when_no_row_can_be_read(self):
+        with pytest.raises(ValueError, match="could not be read on lines 2 and 3"):
+            run_transform("nope,FAIRPRICE,1.00,,POS", "2025-01-02,SPOTIFY,x,,MST")
+
+    def test_rows_with_more_columns_than_the_heading_are_rejected(self):
+        with pytest.raises(ValueError, match="more columns than the heading"):
+            run_transform("2025-01-02,SPOTIFY,9.99,,MST,")
+
+    def test_empty_lines_are_ignored_and_line_numbers_match_the_file(self):
+        df = run_transform(
+            "",                                # line 3
+            ",,,,",                            # line 4
+            "   ",                             # line 5
+            "not a date,FAIRPRICE,1.00,,POS",  # line 6
+            "2025-01-02,SPOTIFY,9.99,,MST",    # line 7
+            header="\n" + DBS_HEADER,          # line 1 is empty, line 2 is the heading
+        )
+        assert df["description"].tolist() == ["SPOTIFY"]
+        assert df.attrs["left_out"] == [6]
+
     def test_blank_transaction_code_is_treated_as_missing(self):
         df = run_transform("2025-01-05,GRAB* GPC-0000,18.50,,")
         assert pd.isna(df.iloc[0]["transaction_code"])
@@ -197,3 +242,15 @@ class TestInputValidation:
     def test_blank_description_gets_placeholder(self):
         df = run_transform("2025-01-02,,45.30,,POS")
         assert df.iloc[0]["description"] == "UNKNOWN PAYEE"
+
+
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        ([3], "line 3"),
+        ([3, 4], "lines 3 and 4"),
+        ([2, 3, 4, 5, 6, 7, 8], "lines 2, 3, 4, 5, 6 and 2 more"),
+    ],
+)
+def test_describe_lines(lines, expected):
+    assert describe_lines(lines) == expected

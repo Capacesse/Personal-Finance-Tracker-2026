@@ -205,8 +205,8 @@ The project has two automated test suites, both run by GitHub Actions on every p
 
 | Suite | Tool | Tests | What it checks |
 | ----- | ---- | ----- | -------------- |
-| Unit | pytest | 102 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup |
-| Browser | Playwright (TypeScript) | 26 | The running dashboard in Chromium: KPI values, sidebar filters, search, CSV export, category editing, statement upload, budget editor |
+| Unit | pytest | 118 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup |
+| Browser | Playwright (TypeScript) | 27 | The running dashboard in Chromium: KPI values, sidebar filters, search, CSV export, category editing, statement upload, budget editor |
 
 ```bash
 # Unit tests
@@ -220,7 +220,7 @@ npx playwright install chromium
 npx playwright test
 ```
 
-Writing the tests uncovered seven defects, restarting the live demo uncovered an eighth, and a later code review a ninth. All are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
+Testing has uncovered eleven defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
 
 ---
 

@@ -12,14 +12,15 @@ from dataclasses import dataclass
 
 from dashboard.data import FilterState
 from core.loader import build_code_cache, initialise_schema, load_transactions
-from core.transformer import extract, transform
+from core.transformer import describe_lines, extract, transform
 
 
-def _ingest_upload(uploaded_file, db_path: str) -> tuple[int, int]:
+def _ingest_upload(uploaded_file, db_path: str) -> tuple[int, int, list[int]]:
     """
     Run the ETL pipeline on an uploaded CSV and load it into the database.
-    Returns (inserted, skipped). Raises on any failure, leaving the database
-    unchanged.
+    Returns (inserted, skipped, left_out), where left_out lists the lines
+    whose date or amount could not be read. Raises on any failure, leaving
+    the database unchanged.
 
     The upload is read straight from memory. Nothing is written to disk.
     """
@@ -33,7 +34,7 @@ def _ingest_upload(uploaded_file, db_path: str) -> tuple[int, int]:
         code_cache = build_code_cache(conn)
         inserted, skipped = load_transactions(conn, clean_df, code_cache)
         conn.commit()
-        return inserted, skipped
+        return inserted, skipped, clean_df.attrs["left_out"]
     except Exception:
         conn.rollback()
         raise
@@ -62,6 +63,9 @@ def render_sidebar(df_all, db_path) -> FilterState:
         flash = st.session_state.pop("upload_result", None)
         if flash:
             st.success(flash)
+        warning = st.session_state.pop("upload_warning", None)
+        if warning:
+            st.warning(warning)
 
         uploaded_file = st.file_uploader(
             "Upload Bank Statement", 
@@ -80,17 +84,24 @@ def render_sidebar(df_all, db_path) -> FilterState:
                     try:
                         outcome = _ingest_upload(uploaded_file, db_path)
                     except ValueError as e:
-                        # Raised by transform() for unsupported or incomplete files
+                        # Raised by extract() or transform() for files that cannot be imported
                         st.error(f"Error parsing the CSV file: {e}")
                     except Exception as e:
                         st.error(f"Database error during load: {e}")
 
                 if outcome is not None:
-                    inserted, skipped = outcome
+                    inserted, skipped, left_out = outcome
                     st.session_state["upload_result"] = (
                         f"✅ Processed successfully! {inserted} new transactions "
                         f"added. ({skipped} duplicates skipped)."
                     )
+                    if left_out:
+                        st.session_state["upload_warning"] = (
+                            f"⚠️ {len(left_out)} row(s) left out. The date or amount "
+                            f"could not be read on {describe_lines(left_out)}. Fix "
+                            "them and upload the file again. Rows already added will "
+                            "be skipped."
+                        )
                     # Clear the cache so the dashboard reads the new rows, then
                     # redraw. Only on success: an error message must stay visible.
                     st.cache_data.clear()

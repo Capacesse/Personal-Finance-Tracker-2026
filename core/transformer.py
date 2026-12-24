@@ -8,7 +8,8 @@ Accepts a file path (str) or any file-like object (BytesIO from Streamlit).
 import hashlib
 import logging
 import re
-from io import BytesIO
+from io import BytesIO, StringIO
+from pathlib import Path
 from typing import Union
 
 import pandas as pd
@@ -85,8 +86,23 @@ def extract(source: Union[str, BytesIO]) -> pd.DataFrame:
     """
     Read the raw bank CSV.
     source = file path string or BytesIO / Streamlit UploadedFile.
+
+    The index holds each row's line number in the file, so that a row that
+    cannot be read can be pointed out to the user.
     """
-    df = pd.read_csv(source, dtype=str, keep_default_na=False)
+    raw = source.read() if hasattr(source, "read") else Path(source).read_bytes()
+    text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
+
+    # A file may start with empty lines, so find the line the heading is on.
+    body = text.lstrip()
+    heading_line = text[: len(text) - len(body)].count("\n") + 1
+
+    # Empty lines are kept for now, or the line numbers would be wrong.
+    df = pd.read_csv(StringIO(body), dtype=str, keep_default_na=False, skip_blank_lines=False)
+    if len(df) and not isinstance(df.index, pd.RangeIndex):
+        raise ValueError("The rows have more columns than the heading.")
+    df.index = range(heading_line + 1, heading_line + 1 + len(df))
+
     log.info("Loaded %d raw rows.", len(df))
     return df
 
@@ -103,6 +119,9 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
         transaction_code   normalised uppercase code or None
         merchant_name      deduplicated canonical merchant name
         transaction_hash   SHA-256 of (date|amount|description|occurrence) — dedup key
+
+    Rows whose date or amount cannot be read are left out. Their line numbers
+    are returned in .attrs["left_out"] so the caller can tell the user.
     """
     log.info("Transforming %d rows…", len(df))
 
@@ -125,6 +144,10 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
 
     df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
 
+    # Ignore lines with nothing in them. Some exports end with ",,,,".
+    df = df.fillna("").map(str.strip)
+    df = df[(df != "").any(axis=1)].copy()
+
     # Ensure required columns exist after renaming
     required_cols = {"transaction_date", "description", "withdrawal", "deposit"}
     missing = required_cols - set(df.columns)
@@ -139,21 +162,22 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
             df["transaction_code"].str.strip().str.upper().replace("", None)
         )
 
-    # ── Dates ─────────────────────────────────────────────────────────────────
+    # ── Dates and amounts ─────────────────────────────────────────────────────
     df["transaction_date"] = _parse_dates(df["transaction_date"])
+    df["withdrawal"] = _parse_amounts(df["withdrawal"])
+    df["deposit"] = _parse_amounts(df["deposit"])
 
-    bad_dates = df["transaction_date"].isna().sum()
-    if bad_dates:
-        log.warning("%d row(s) had unparseable dates and will be dropped.", bad_dates)
-    df = df.dropna(subset=["transaction_date"])
+    # A row that cannot be read is left out, but never silently.
+    unreadable = df[["transaction_date", "withdrawal", "deposit"]].isna().any(axis=1)
+    left_out = df.index[unreadable].tolist()  # line numbers, see extract()
+    if left_out:
+        log.warning("Date or amount could not be read on %s.", describe_lines(left_out))
+    df = df[~unreadable].copy()
 
     df["year_month"] = df["transaction_date"].dt.strftime("%Y-%m")
     df["transaction_date"] = df["transaction_date"].dt.strftime("%Y-%m-%d")
 
-    # ── Amounts ───────────────────────────────────────────────────────────────
-    df["withdrawal"] = pd.to_numeric(df["withdrawal"], errors="coerce").fillna(0.0)
-    df["deposit"]    = pd.to_numeric(df["deposit"],    errors="coerce").fillna(0.0)
-    df["amount"]     = df["deposit"] - df["withdrawal"]
+    df["amount"] = df["deposit"] - df["withdrawal"]
 
     # ── Descriptions ─────────────────────────────────────────────────────────
     df["description"] = (
@@ -164,6 +188,12 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
     before = len(df)
     df     = df[df["amount"] != 0].copy()
     log.info("Dropped %d zero-amount rows. %d remain.", before - len(df), len(df))
+
+    if df.empty:
+        message = "This file has no transactions to import."
+        if left_out:
+            message += f" The date or amount could not be read on {describe_lines(left_out)}."
+        raise ValueError(message)
 
     # ── Merchant names (after zeroes dropped) ────────────────────────────────
     df["merchant_name"] = df["description"].apply(_normalise_merchant)
@@ -196,10 +226,21 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
         axis=1,
     )
 
-    return df[[
+    result = df[[
         "transaction_date", "year_month", "amount",
         "description", "transaction_code", "merchant_name", "transaction_hash",
     ]]
+    result.attrs["left_out"] = left_out
+    return result
+
+
+def describe_lines(lines: list[int]) -> str:
+    """[3] -> 'line 3', [3, 4] -> 'lines 3 and 4'. Long lists are shortened."""
+    if len(lines) == 1:
+        return f"line {lines[0]}"
+    if len(lines) > 6:
+        return f"lines {', '.join(map(str, lines[:5]))} and {len(lines) - 5} more"
+    return f"lines {', '.join(map(str, lines[:-1]))} and {lines[-1]}"
 
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -227,6 +268,22 @@ def _parse_dates(raw: pd.Series) -> pd.Series:
         raw[~is_iso], format="mixed", dayfirst=True, errors="coerce"
     )
     return parsed
+
+
+# 1,234.50 but not 12,50: a comma is only removed where it marks thousands.
+_THOUSANDS = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$")
+
+
+def _parse_amounts(raw: pd.Series) -> pd.Series:
+    """
+    Read amounts such as 45.30 or 1,234.50.
+
+    A blank cell means no money moved in that column, so it becomes 0. Any
+    other text becomes NaN, so that the row can be reported. Reading it as 0
+    would drop the row without anyone noticing.
+    """
+    text = raw.mask(raw.str.match(_THOUSANDS), raw.str.replace(",", ""))
+    return pd.to_numeric(text, errors="coerce").mask(raw == "", 0.0)
 
 
 def _compute_hash(

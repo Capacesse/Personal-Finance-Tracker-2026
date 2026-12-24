@@ -9,7 +9,7 @@ The app has two layers, and each is tested where it is cheapest to test.
 | Data logic (`core/`, `dashboard/data.py`) | pytest | Pure functions on DataFrames and SQLite. Fast, and a failure points at one function. |
 | The running dashboard | Playwright | Only a real browser shows whether the pieces work together: upload, rerun, cache, widgets. |
 
-Most checks sit in the unit layer (102 tests, about 5 seconds). The browser layer is kept small (26 tests, about two minutes) and covers user journeys rather than repeating the unit checks.
+Most checks sit in the unit layer (118 tests, about 5 seconds). The browser layer is kept small (27 tests, about two minutes) and covers user journeys rather than repeating the unit checks.
 
 Expected values are worked out by hand from `bank_export_sample.csv`, not copied from the app's output. For example, total spend of SGD 548.45 is the sum of the eleven withdrawal rows in that file.
 
@@ -43,7 +43,7 @@ On macOS or Linux, where Python is `python3`, run the browser tests as `PYTHON=p
 
 ## Defect log
 
-Defects 1 to 7 were found while writing these tests, 8 on the live demo and 9 in a later code review. All are fixed. Each has a regression test, checked by putting the defect back on its own and confirming that the test fails.
+Defects 1 to 7 were found while writing these tests, 8 on the live demo, 9 in a later code review, and 10 and 11 by working through a written test plan. All are fixed. Each has a regression test, checked by putting the defect back on its own and confirming that the test fails.
 
 | # | Defect | Impact | Found by | Fix |
 | - | ------ | ------ | -------- | --- |
@@ -56,6 +56,8 @@ Defects 1 to 7 were found while writing these tests, 8 on the live demo and 9 in
 | 7 | **Budget save confirmation never shown.** The page reran immediately after displaying "Budgets successfully updated!", wiping the message before it could be seen. | The budget was saved, but the user got no feedback and could not tell whether the save had worked. | Writing `06-budgets.spec.ts`: the test had nothing on screen to wait for after pressing Save | The confirmation is stored and shown after the rerun. |
 | 8 | **App crashed for a second visitor during first start.** The app treated the database as ready as soon as its file existed, but the file appears before its tables do. | Anyone who opened the demo while another visitor's session was still building the database saw a database error or no transactions. | Restarting the live demo | The database is built under a temporary name and renamed once complete, and other visitors wait for it (`core/bootstrap.py`). |
 | 9 | **Category save confirmation wiped almost at once.** The page refreshes twice after a save, which removed the message about half a second after it appeared. | The change was saved, but the user had almost no time to see that it had worked. | Code review, while reusing the app in another project | The time of the save is remembered, and the message is shown on every refresh in the next five seconds. |
+| 10 | **Unreadable rows dropped without a word.** An amount such as 1,234.50 could not be read because of its comma. It counted as zero, and the row was dropped. Rows with an unreadable date were dropped too. | Transactions could go missing while the app reported success. | Working through a written test plan | Thousands commas are read. Any row that still cannot be read is left out, and the user is told which lines to fix. Uploading the corrected file adds only those rows. |
+| 11 | **Internal error for some files that cannot be imported,** such as a statement with headings but no transactions. | The user saw "Cannot set a DataFrame with multiple columns to the single column transaction_hash" instead of a reason. | Working through a written test plan | These files are rejected with a reason, such as "This file has no transactions to import." |
 
 ## Known limitation
 

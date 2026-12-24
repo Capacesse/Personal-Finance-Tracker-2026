@@ -36,6 +36,16 @@ test.describe('Uploading a bank statement', () => {
     await expect(dashboard.totalTransactions).toHaveText(/16 total transactions/);
   });
 
+  test('rows that cannot be read are reported to the user', async ({ dashboard, page }) => {
+    // One row already imported above, one with a bad date, one with a bad amount.
+    await dashboard.uploadStatement('unreadable_rows.csv');
+
+    // Regression check: rows like these used to vanish without a word.
+    await expect(page.getByText('0 new transactions added. (1 duplicates skipped)')).toBeVisible();
+    await dashboard.expectMessageStays(/2 row\(s\) left out.*lines 3 and 4\. Fix them/);
+    await expect(dashboard.totalTransactions).toHaveText(/16 total transactions/);
+  });
+
   test('selecting one month shows only that month', async ({ dashboard }) => {
   // Arrange: the database now holds January (sample) and February (uploaded)
   await expect(dashboard.selectedTags('Month(s)')).toHaveText(['2025-01', '2025-02']);
