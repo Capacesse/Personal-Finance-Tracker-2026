@@ -224,6 +224,8 @@ npx playwright test
 
 Testing has uncovered 35 defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
 
+19 of the defects were found in an experiment that used this app: [Can you rely on AI-written tests?](https://github.com/Capacesse/AI-Test-Evaluation-2026)
+
 ---
 
 ## Project Structure
