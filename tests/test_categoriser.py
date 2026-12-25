@@ -49,6 +49,15 @@ class TestTiers:
     def test_missing_code_uses_merchant_keyword(self, description, expected, code_cache):
         assert categorise(None, description, -10.0, code_cache) == expected
 
+    @pytest.mark.parametrize(
+        "description, expected",
+        [("STARHUB LTD", "Utilities"), ("SPOTIFY", "Subscriptions"), ("ZZZ UNKNOWN SHOP", "Uncategorised")],
+    )
+    def test_code_without_a_category_leaves_it_to_the_shop(self, description, expected, code_cache):
+        """Defect 31: BILL only means "Bill Payment", and hid shops that are known."""
+        assert code_cache["BILL"] == "Uncategorised"
+        assert categorise("BILL", description, -50.0, code_cache) == expected
+
     def test_no_code_and_no_keyword_is_uncategorised(self, code_cache):
         assert categorise(None, "ZZZ UNKNOWN SHOP 123", -10.0, code_cache) == "Uncategorised"
 

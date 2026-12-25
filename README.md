@@ -5,6 +5,7 @@
 **Live demo:** [julius-finance-tracker.streamlit.app](https://julius-finance-tracker.streamlit.app/) (sample data only)
 
 [![Tests](https://github.com/Capacesse/Personal-Finance-Tracker-2026/actions/workflows/tests.yml/badge.svg)](https://github.com/Capacesse/Personal-Finance-Tracker-2026/actions/workflows/tests.yml)
+[![Live demo](https://github.com/Capacesse/Personal-Finance-Tracker-2026/actions/workflows/live-demo.yml/badge.svg)](https://github.com/Capacesse/Personal-Finance-Tracker-2026/actions/workflows/live-demo.yml)
 
 ![Dashboard Overview](assets/dashboard_kpis.png)
 
@@ -33,7 +34,7 @@ A fully local, privacy-first pipeline that:
 5. **Visualises** your spending in an interactive Streamlit dashboard
 6. **Sets and tracks** monthly budget limits via an interactive UI that writes directly to the SQLite database
 
-No credentials shared. When you run it locally, your data never leaves your machine. The hosted demo uses made-up sample data only.
+No credentials shared. When you run it locally, your data never leaves your machine, and card numbers are masked on screen and in exports. The hosted demo uses made-up sample data only.
 
 ---
 
@@ -52,9 +53,10 @@ Raw DBS descriptions contain significant terminal noise. The transformer strips 
 
 Cleaning pipeline (applied in order):
 
-- Strip country-code terminal suffix: `SI SGP 25MAR 5264-...` → gone
+- Strip country, date and card number from the end: `SI SGP 25MAR 5264-...` → gone
 - Strip Grab reference codes (GPC-XXXXXXXXXX)
 - Strip `*` reference suffixes (MERCHANT*REF123 → MERCHANT)
+- Strip reference numbers that change with every payment (`SPOTIFY P1D2E3F4` → `SPOTIFY`)
 - Strip `FP` prefix (FoodPanda transactions)
 - Strip trailing lone initials (`G.`) and country suffixes (`SG`)
 - Apply canonical alias map (`FAIRPRICE XTRA` → `FAIRPRICE`)
@@ -205,8 +207,8 @@ The project has two automated test suites, both run by GitHub Actions on every p
 
 | Suite | Tool | Tests | What it checks |
 | ----- | ---- | ----- | -------------- |
-| Unit | pytest | 165 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup, and the whole page without a browser |
-| Browser | Playwright (TypeScript) | 28 | The running dashboard in Chromium: KPI values, sidebar filters, search, CSV export, category editing, statement upload, budget editor |
+| Unit | pytest | 189 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup, and the whole page without a browser |
+| Browser | Playwright (TypeScript) | 33 | The running dashboard in Chromium: KPI values, chart labels and order, sidebar filters, search, CSV export, category editing, statement upload, budget editor |
 
 ```bash
 # Unit tests
@@ -220,7 +222,7 @@ npx playwright install chromium
 npx playwright test
 ```
 
-Testing has uncovered 24 defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
+Testing has uncovered 35 defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
 
 ---
 
@@ -249,9 +251,13 @@ Personal-Finance-Tracker-2026/
 │   ├── tests/                          # Spec files, run in file-name order
 │   ├── pages/dashboard.ts              # Page object: all selectors live here
 │   ├── fixtures/                       # CSV files uploaded by the tests
-│   └── playwright.config.ts
+│   ├── live/                           # Check on the public demo
+│   ├── playwright.config.ts
+│   └── playwright.live.config.ts       # Settings for live/
 │
-├── .github/workflows/tests.yml         # CI: runs both suites on every push
+├── .github/workflows/
+│   ├── tests.yml                       # CI: runs both suites on every push
+│   └── live-demo.yml                   # Opens the public demo every six hours
 │
 ├── assets/                             # Screenshots for README
 │

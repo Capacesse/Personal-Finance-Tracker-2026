@@ -10,7 +10,7 @@ The app is tested at three levels. Each check sits at the cheapest level that ca
 | The whole page, without a browser | pytest with Streamlit's own test tool (`tests/test_app.py`) | Runs the page as a visitor would, in about a second. Suits checks such as "this filter does not crash the page". |
 | The running dashboard | Playwright | Only a real browser shows whether the pieces work together: upload, rerun, cache, widgets. |
 
-Most checks run without a browser (165 tests, about 10 seconds). The browser suite is kept small (28 tests, about two minutes) and covers user journeys rather than repeating the other checks.
+Most checks run without a browser (189 tests, about 10 seconds). The browser suite is kept small (33 tests, about three minutes) and covers user journeys rather than repeating the other checks.
 
 Expected values are worked out by hand from `bank_export_sample.csv`, not copied from the app's output. For example, total spend of SGD 548.45 is the sum of the eleven withdrawal rows in that file.
 
@@ -40,11 +40,21 @@ On macOS or Linux, where Python is `python3`, run the browser tests as `PYTHON=p
 - **Tests run one at a time, in file-name order.** They share one server and one database, and the later spec files change data. The read-only specs (`01` to `03`) run first; `04` restores what it changes; `05` adds rows; `06` saves a budget; `07` adds an unknown merchant and runs last.
 - **Selectors live in one place.** `e2e/pages/dashboard.ts` is a page object. Tests say what the user does; the page object knows which element to click.
 - **Messages must stay, not only appear.** A page refresh can wipe a message just after it shows, and a normal visibility check passes on that flash. `expectMessageStays` looks again two seconds later. Before it was added, the tests for defects 2 and 7 sometimes passed with the defect put back.
+- **Some checks look at the screen, not only the text.** Text that is cut off on screen is still complete in the page, so `toHaveText` passes. `cutOffValues` and `hiddenLabels` compare sizes and positions instead, in a window the size of a small laptop.
 - **The transaction table is a canvas.** Playwright cannot read pixels, so the tests read the hidden HTML table the grid keeps for screen readers, and edit cells by keyboard the way a keyboard user would.
+
+## The live demo
+
+Streamlit puts a free app to sleep after 12 hours without visitors, and the next visitor sees a wake-up button instead of the dashboard. `.github/workflows/live-demo.yml` therefore opens the public demo every six hours with one Playwright test (`e2e/live/`). It wakes the demo if needed, and fails if the totals do not appear. To run it by hand:
+
+```bash
+cd e2e
+npx playwright test --config playwright.live.config.ts
+```
 
 ## Defect log
 
-Defects 1 to 7 were found while writing these tests, 8 on the live demo, 9 in a later code review, and 10 and 11 by working through a written test plan. Defects 12 to 24 came from an experiment: AI agents were each asked to write a test suite for this app, without seeing these tests, this log or each other's work. The first two agents found 12 to 20. Ten more then worked on the version with those fixed, and found 21 to 24. All are fixed. Each has a regression test, checked by putting the defect back on its own and confirming that the test fails.
+Defects 1 to 7 were found while writing these tests, 8 on the live demo, 9 in a later code review, and 10 and 11 by working through a written test plan. Defects 12 to 24 came from an experiment: AI agents were each asked to write a test suite for this app, without seeing these tests, this log or each other's work. The first two agents found 12 to 20. Ten more then worked on the version with those fixed, and found 21 to 24. Defects 25 to 29 are display faults that every test had missed. They were found by looking at the live demo on a small laptop screen. Defects 30 to 35 come from the second half of the experiment, in which ten more agents were also given a written test plan. All are fixed. Each has a regression test, checked by putting the defect back on its own and confirming that the test fails.
 
 | # | Defect | Impact | Found by | Fix |
 | - | ------ | ------ | -------- | --- |
@@ -72,18 +82,29 @@ Defects 1 to 7 were found while writing these tests, 8 on the live demo, 9 in a 
 | 22 | **SP Group not recognised as Singapore Power.** The clean-up removed the word "GROUP" before the shop names were looked up. | One company appeared as two merchants. | 3 of 10 AI-written suites | Names are looked up before words are removed. |
 | 23 | **Every insurance code filed under Government & CPF.** The keyword `ura`, a government agency, was found inside the word "insurance". | Insurance payments were counted in the wrong category, for all 12 insurance codes. | 3 of 10 AI-written suites | A short keyword must be a word of its own. |
 | 24 | **Short keywords matched inside shop names.** | A purchase at CENTURY SQUARE was Education because of `ntu`, and one at NESPRESSO was Transport because of `esso`. | 1 of 10 AI-written suites | The same rule as for defect 23, now shared by both keyword lists. |
+| 25 | **Totals cut off on a small screen.** Streamlit shortens a value that does not fit. | In a window 1,280 pixels wide, Total Income read `SGD 3,501…`. The tests passed, because the full text is still in the page. | Looking at the live demo | Smaller text that may continue on a second line. |
+| 26 | **No readable label on the longest bar.** Plotly cuts labels off at the edge of the plot. | The amounts for the biggest category and the top merchant were missing. | Looking at the live demo | Labels may run on into the margin. |
+| 27 | **Month axis labelled `00:00:00 Jan 1, 2025`.** Plotly read the month `2025-01` as a date. | With one month selected, the axis looked broken. | Looking at the live demo | Months are treated as names. |
+| 28 | **Bars in the wrong order.** Plotly ordered them by colour group. | "Top Merchants" listed Watsons (SGD 23) above FairPrice (SGD 45), and "Spend by Category" had its longest bar at the bottom. | Looking at the live demo | Bars are sorted by length, longest first. |
+| 29 | **A colour meant something else in each chart.** Every chart handed out its colours in its own order, and the legend of "Top Merchants" covered its lowest bars. | Light blue was Food & Drink in one chart and Subscriptions in the chart beside it. | Looking at the live demo | Each category has one fixed colour, and the two charts share a legend. |
+| 30 | **Card numbers shown on screen.** Only the ending of payments in Singapore was cut off, so a shop abroad was called `UNIQLO LONDON GBR 08DEC 5264-7110-0000-0000`. The log and its CSV export also showed every description in full. | A screenshot of your own data would give away your card number. Every purchase abroad also counted as a new merchant. | 1 of 10 AI-written suites with a test plan; the log, while fixing it | Names end before the country and the date. Card numbers are masked, except for the last four digits. |
+| 31 | **Known shops hidden by the bank's code.** 357 of the 928 codes only say how the money moved, such as `BILL` for "Bill Payment", and have no category of their own. | A bill paid to StarHub was Uncategorised, although the app knows StarHub. | 1 of 10 AI-written suites with a test plan | With such a code, the shop decides the category. |
+| 32 | **A new merchant for every payment.** Reference numbers stayed in some names, such as `SPOTIFY P1D2E3F4` and `BUS/MRT 123456789`. This used to be listed as a known limitation. | A year of Spotify counted as twelve merchants. | All 10 AI-written suites with a test plan | A word of six or more letters and digits, with at least four digits, is removed as a reference. |
+| 33 | **Extra spaces broke the clean-up rules.** | `FAIRPRICE SI  SGP` became a second merchant, "FAIRPRICE SI". | 5 of 10 AI-written suites with a test plan | Spaces are tidied before the other rules. |
+| 34 | **Words cut out of longer words.** Removing "GROUP" and "SINGAPORE" ignored where a word ends. | THE GROUPER HOUSE became "THEER HOUSE". | 1 of 10 AI-written suites with a test plan | Only whole words are removed. |
+| 35 | **Impossible years accepted.** | A typing mistake such as `05/01/0205` put the transaction in the year 205. | 3 of 10 AI-written suites with a test plan | Years before 2000 or after next year are reported as unreadable. |
 
 ## Known limitations
 
 **A row that a bank export genuinely duplicates is now counted twice.** Keeping identical same-day purchases (defect 5) means the pipeline can no longer tell a real repeat purchase from a faulty export that lists one transaction twice. Real repeat purchases are common and faulty exports are not, so the pipeline keeps both and logs how many repeats it saw.
 
-**Some merchant names keep a reference number,** such as `SPOTIFY P1D2E3F4`. If the number changes every month, each payment counts as a different merchant.
+**A short reference stays in the merchant name.** Only words of six or more characters with at least four digits are removed, so that shop names such as 4FINGERS are safe.
 
 **The line numbers in an upload warning can be too low** when a description earlier in the file contains a line break.
 
 ## Not covered
 
-- **Chart contents.** The tests check that all seven charts render, and the numbers behind them are unit tested, but nothing checks the drawn bars.
+- **The length of the bars.** The tests check the labels, order and colours, and the numbers behind the charts are unit tested, but nothing measures the drawn bars.
 - **Tables longer than one screen.** The canvas grid only exposes rows scrolled into view, so the table helpers work for roughly the first eleven rows. Row counts use the "N rows shown" caption instead.
 - **Banks other than DBS/POSB.** The OCBC and UOB mappings are placeholders and have no tests.
 - **Browsers other than Chromium.**

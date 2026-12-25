@@ -34,3 +34,37 @@ test.describe('Dashboard on first load', () => {
     await expect(charts.first().locator('.main-svg').first()).toBeVisible();
   });
 });
+
+test.describe('Order of the bars', () => {
+  // Amounts from the sample CSV, as the charts round them.
+  test('categories go from most to least spent', async ({ dashboard }) => {
+    const ranked = ['SGD 145', 'SGD 68', 'SGD 33', 'SGD 30', 'SGD 23'];
+    await expect.poll(() => dashboard.barLabelsFromTop('Spend by Category')).toEqual(ranked);
+  });
+
+  test('merchants go from most to least spent', async ({ dashboard }) => {
+    const ranked = ['SGD 145', 'SGD 45', 'SGD 23', 'SGD 22', 'SGD 18', 'SGD 16', 'SGD 14', 'SGD 10', 'SGD 4'];
+    await expect.poll(() => dashboard.barLabelsFromTop('Top Merchants by Spend')).toEqual(ranked);
+  });
+});
+
+// The checks above read the text of the page, which stays complete even when
+// only half of it fits on screen. These look at what a visitor can see.
+test.describe('On a small laptop screen', () => {
+  test.use({ viewport: { width: 1280, height: 720 } });
+
+  test('no figure in the top row is cut off', async ({ dashboard }) => {
+    await expect(dashboard.kpi('Total Income')).toHaveText(SAMPLE.totalIncome);
+    await expect.poll(() => dashboard.cutOffValues()).toEqual([]);
+  });
+
+  test('every bar label can be read', async ({ dashboard, page }) => {
+    await expect(page.locator('.bartext').filter({ hasText: 'SGD 145' })).toHaveCount(2);
+    await expect.poll(() => dashboard.hiddenLabels()).toEqual([]);
+  });
+
+  test('the month axis names the month', async ({ dashboard, page }) => {
+    const chart = page.getByTestId('stPlotlyChart').filter({ hasText: 'Income vs Spend by Month' });
+    await expect(chart.locator('.xtick')).toHaveText(['2025-01']);
+  });
+});

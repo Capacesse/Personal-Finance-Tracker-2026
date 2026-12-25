@@ -52,6 +52,44 @@ export class DashboardPage {
       .getByTestId('stMetricValue');
   }
 
+  /** The figures in the top row that are cut off on screen, e.g. "SGD 3,501…". */
+  async cutOffValues(): Promise<string[]> {
+    return this.page.getByTestId('stMetricValue').evaluateAll((values) =>
+      values
+        .filter((value) => [value, ...value.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth))
+        .map((value) => value.textContent ?? ''),
+    );
+  }
+
+  /** The bar labels that cannot be read: past the edge of the plot, or under the legend. */
+  async hiddenLabels(): Promise<string[]> {
+    return this.page.getByTestId('stPlotlyChart').evaluateAll((charts) =>
+      charts.flatMap((chart) =>
+        [...chart.querySelectorAll('.bartext')]
+          .filter((label) => {
+            const box = label.getBoundingClientRect();
+            const plot = chart.querySelector(label.closest('[clip-path]') ? '.nsewdrag' : '.main-svg')!.getBoundingClientRect();
+            const legend = chart.querySelector('.legend')?.getBoundingClientRect();
+            const cutOff = box.left < plot.left - 1 || box.right > plot.right + 1;
+            const covered = !!legend && box.bottom > legend.top && box.top < legend.bottom
+              && box.right > legend.left && box.left < legend.right;
+            return cutOff || covered;
+          })
+          .map((label) => label.textContent ?? ''),
+      ),
+    );
+  }
+
+  /** The labels of a chart's bars, from the top bar down. */
+  async barLabelsFromTop(title: string): Promise<string[]> {
+    const chart = this.page.getByTestId('stPlotlyChart').filter({ hasText: title });
+    return chart.locator('.bartext').evaluateAll((labels) =>
+      labels
+        .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+        .map((label) => label.textContent ?? ''),
+    );
+  }
+
   /** Sidebar footer text, e.g. "13 total transactions". */
   get totalTransactions(): Locator {
     return this.sidebar.getByText(/[\d,]+ total transactions/);

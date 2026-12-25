@@ -59,6 +59,8 @@ class TestDates:
             "2025",         # was read as 1 January
             "Jan 2025",
             "06/03",        # no year: made the app reject the whole file
+            "05/01/0205",   # defect 35: a typing mistake in the year
+            "05/01/3025",
         ],
     )
     def test_date_that_does_not_fit_is_reported_not_guessed(self, raw):
@@ -148,6 +150,53 @@ class TestMerchantNames:
     )
     def test_normalise_merchant(self, description, expected):
         assert _normalise_merchant(description) == expected
+
+    @pytest.mark.parametrize(
+        "description, expected",
+        [
+            ("ALBERT HEIJN 1234 NIJMEGEN NLD 12NOV 5264-7110-0000-0000 000000", "ALBERT HEIJN 1234 NIJMEGEN"),
+            ("UNIQLO LONDON GBR 08DEC 5264-7110-0000-0000", "UNIQLO LONDON"),
+            ("TOKYO METRO TOKYO JP 04APR 5264-7110-0000-0000", "TOKYO METRO TOKYO"),
+        ],
+    )
+    def test_card_number_is_cut_off_for_payments_abroad(self, description, expected):
+        """Defect 30: only the ending of payments in Singapore was removed."""
+        assert _normalise_merchant(description) == expected
+
+    @pytest.mark.parametrize(
+        "description, expected",
+        [
+            ("SPOTIFY P1D2E3F4 SI SGP 03JAN 5264-7110-0000-0000 000000", "SPOTIFY"),
+            ("BUS/MRT 123456789 SI SGP 04JAN 5264-7110-0000-0000 000000", "BUS/MRT"),
+            ("TOP-UP TO PAYLAH! : 91234567 TF000000000", "TOP-UP TO PAYLAH!"),
+        ],
+    )
+    def test_reference_that_changes_every_time_is_removed(self, description, expected):
+        """Defect 32: every payment became a merchant of its own."""
+        assert _normalise_merchant(description) == expected
+
+    @pytest.mark.parametrize(
+        "name",
+        ["4FINGERS CRISPY CHICKEN", "7-ELEVEN 0123", "UNIQLO 313SOMERSET", "CLUB 21", "365JUICES"],
+    )
+    def test_numbers_that_belong_to_a_shop_are_kept(self, name):
+        assert _normalise_merchant(name) == name
+
+    @pytest.mark.parametrize(
+        "description, expected",
+        [
+            ("FAIRPRICE SI  SGP 02JAN 5264-7110-0000-0000 000000", "FAIRPRICE"),
+            ("FP*FOOD  PANDA SINGAPORE SGP 15JAN 5264-7110-0000-0000", "FOOD PANDA"),
+        ],
+    )
+    def test_extra_spaces_make_no_difference(self, description, expected):
+        """Defect 33."""
+        assert _normalise_merchant(description) == expected
+
+    @pytest.mark.parametrize("name", ["THE GROUPER HOUSE", "MY SINGAPOREAN KITCHEN"])
+    def test_longer_words_are_not_cut(self, name):
+        """Defect 34: these became "THEER HOUSE" and "MYAN KITCHEN"."""
+        assert _normalise_merchant(name) == name
 
     def test_lowercase_input_gives_same_merchant(self):
         assert _normalise_merchant("watsons singapore") == _normalise_merchant(

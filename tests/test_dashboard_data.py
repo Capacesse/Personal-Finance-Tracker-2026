@@ -51,6 +51,12 @@ class TestLoading:
         load_all_transactions.clear()
         assert load_all_transactions(str(tmp_path / "nope.db")).empty
 
+    def test_card_numbers_are_masked(self, df_all):
+        """Defect 30: the log and the CSV export showed them in full."""
+        assert not df_all["description"].str.contains(r"\d{4}-\d{4}-\d{4}-\d{4}").any()
+        netflix = df_all.loc[df_all["merchant"] == "NETFLIX.COM", "description"].item()
+        assert netflix == "NETFLIX.COM SI SGP 09JAN XXXX-XXXX-XXXX-0000 000000"
+
     def test_all_rows_loaded_with_helper_columns(self, df_all):
         assert len(df_all) == 13
         assert {"month", "day", "is_expense"} <= set(df_all.columns)

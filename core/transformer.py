@@ -18,17 +18,31 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 # Merchant name cleaning
-_NOISE_TOKENS = [
-    " SINGAPORE", " PTE LTD", " SDN BHD", " LTD", " (S)",
-    " PVT", " PRIVATE", " HOLDINGS", " INTERNATIONAL", " GROUP",
-]
+# Words that say nothing about the shop. Only whole words count: "GROUP" is
+# not removed from "THE GROUPER HOUSE".
+_NOISE = re.compile(
+    r" (SINGAPORE|PTE LTD|SDN BHD|LTD|\(S\)|PVT|PRIVATE|HOLDINGS|INTERNATIONAL|GROUP)(?![A-Z])"
+)
+
+# How the bank ends a card payment: the country, the date and the card number,
+# as in " SI SGP 02JAN 5264-7110-0000-0000 000000". Payments abroad end in
+# another country.
+_CARD_ENDING = re.compile(
+    r"( SI)? SGP \d{2}[A-Z]{3}.*$"
+    r"|( [A-Z]{2,3})? \d{2}[A-Z]{3} \d{4}-\d{4}-\d{4}-\d{4}.*$"
+)
+
+# A reference number that changes with every payment: a word of six or more
+# letters and digits, with at least four digits. "P1D2E3F4" and "TF000000000"
+# are references. "4FINGERS" is a shop.
+_REFERENCE = re.compile(r" (?=([A-Z]*\d){4})[A-Z0-9]{6,}(?= |$)")
 
 # Strips trailing reference codes: GRAB*00123456, NETS#REF991, etc.
 _REF_SUFFIX   = re.compile(r'[*#]\S*')
 # Strips leading reference codes that DBS sometimes prepends: "00123 MERCHANT"
 _REF_PREFIX   = re.compile(r'^\d{5,}\s+')
 # Collapse runs of whitespace
-_WHITESPACE   = re.compile(r'\s{2,}')
+_WHITESPACE   = re.compile(r'\s+')
 
 # Merchant name normalisation map — applied AFTER basic cleaning.
 # Maps normalised substrings → canonical display names.
@@ -262,9 +276,11 @@ def _parse_date(text: str) -> datetime | None:
         text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
     for date_format in _DATE_FORMATS:
         try:
-            return datetime.strptime(text, date_format)
+            date = datetime.strptime(text, date_format)
         except ValueError:
             continue
+        # A year such as 0205 or 3025 is a typing mistake.
+        return date if 2000 <= date.year <= datetime.now().year + 1 else None
     return None
 
 
@@ -313,11 +329,11 @@ def _normalise_merchant(description: str) -> str:
     Produce a clean, canonical merchant name from a raw bank description.
     Includes aggressive stripping for DBS terminal noise.
     """
-    # Force uppercase immediately for consistent regex matching
-    name = description.upper()
+    # Uppercase and single spaces, so that the rules below always match
+    name = _WHITESPACE.sub(" ", description.upper()).strip()
 
-    # 1. Strip the standard DBS card terminal suffix (e.g., " SI SGP 02JAN 5264...")
-    name = re.sub(r'\s+(SI )?SGP\s+\d{2}[A-Z]{3}.*$', '', name)
+    # 1. Strip the end of a card payment (e.g., " SI SGP 02JAN 5264...")
+    name = _CARD_ENDING.sub("", name)
 
     # 2. Strip Grab/FoodPanda/Google reference codes and prefixes.
     #    A Grab reference always contains a digit, so a word such as FOOD is kept.
@@ -334,6 +350,7 @@ def _normalise_merchant(description: str) -> str:
     # 3. Existing logic: Leading digits & Trailing reference codes
     name = _REF_PREFIX.sub("", name)
     name = _REF_SUFFIX.sub("", name)
+    name = _REFERENCE.sub("", name).rstrip(" :")
 
     # 4. Alias resolution. This comes before the noise tokens are removed,
     #    because some aliases contain one ("SP GROUP").
@@ -343,8 +360,7 @@ def _normalise_merchant(description: str) -> str:
             return canonical
 
     # 5. Existing logic: Noise tokens
-    for token in _NOISE_TOKENS:
-        name = name.replace(token, "")
+    name = _NOISE.sub("", name)
 
     # 6. Existing logic: Whitespace + length cap
     return _WHITESPACE.sub(" ", name).strip()[:45]

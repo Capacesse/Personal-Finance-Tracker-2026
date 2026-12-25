@@ -89,6 +89,12 @@ def load_all_transactions(db_path: str) -> pd.DataFrame:
     df["category"] = _category_per_transaction(df, build_code_cache(conn))
     conn.close()
 
+    # Banks print the card number in the description of every card payment.
+    # Show only its last four digits, on screen and in the CSV export.
+    df["description"] = df["description"].str.replace(
+        r"\b\d{4}-\d{4}-\d{4}-(\d{4})\b", r"XXXX-XXXX-XXXX-\1", regex=True
+    )
+
     df["month"]      = df["transaction_date"].dt.to_period("M").astype(str)
     df["day"]        = df["transaction_date"].dt.day
     df["is_expense"] = df["amount"] < 0

@@ -243,8 +243,9 @@ def categorise(
     if is_bidir:
         return "Income" if amount > 0 else "PayNow & FAST"
 
-    # Tier 2
-    if in_db and not is_generic:
+    # Tier 2. Many codes only say how the money moved, such as BILL for "Bill
+    # Payment". They have no category of their own, so the shop decides.
+    if in_db and not is_generic and code_cache[code] != "Uncategorised":
         return code_cache[code]
 
     # Tier 3

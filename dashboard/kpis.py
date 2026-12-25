@@ -9,6 +9,15 @@ no filtering itself.
 import pandas as pd
 import streamlit as st
 
+# Streamlit cuts off a value that does not fit: "SGD 3,501…". Smaller text that
+# may continue on a second line keeps every digit on screen.
+_SHOW_WHOLE_VALUES = """
+<style>
+[data-testid="stMetric"] [data-testid="stMetricValue"] { font-size: 1.75rem; }
+[data-testid="stMetric"] [data-testid="stMetricValue"] * { white-space: normal; }
+</style>
+"""
+
 
 def render_kpi_row(
     df_month_scope: pd.DataFrame,
@@ -27,6 +36,7 @@ def render_kpi_row(
     net_flow     = total_income + total_spent
     num_merchants = df_expenses["merchant"].nunique()
 
+    st.html(_SHOW_WHOLE_VALUES)
     c1, c2, c3, c4 = st.columns(4)
 
     c1.metric(

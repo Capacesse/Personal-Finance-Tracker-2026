@@ -12,8 +12,23 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
-# Consistent colour palette across all charts
-_PALETTE = px.colors.qualitative.Safe
+# One fixed colour per category, so a category looks the same in every chart.
+_CATEGORIES = [
+    "Food & Drink", "Transport", "Subscriptions", "Health & Wellness", "Utilities",
+    "Shopping", "Entertainment", "Education", "Insurance", "Loans & Mortgage",
+    "Uncategorised", "Government & CPF", "Banking Fees", "Donations", "Investments",
+    "Cash Withdrawals", "PayNow & FAST", "Transfers", "Internal Transfers",
+]
+_COLOURS = [
+    "#44AA99", "#CC6677", "#88CCEE", "#117733", "#AA4499",
+    "#DDCC77", "#999933", "#882255", "#332288", "#661100",
+    "#888888", *px.colors.qualitative.Set2,
+]
+_CATEGORY_COLOURS = dict(zip(_CATEGORIES, _COLOURS))
+
+# "2025-01" is the name of a month. Without this, Plotly reads it as a date and
+# labels a single month "00:00:00 Jan 1, 2025".
+_MONTH_AXIS = dict(type="category", categoryorder="category ascending")
 
 
 def build_category_bar(cat_df: pd.DataFrame) -> go.Figure:
@@ -28,18 +43,17 @@ def build_category_bar(cat_df: pd.DataFrame) -> go.Figure:
         return _empty_figure("No expense data for selected filters.")
 
     fig = px.bar(
-        cat_df.sort_values("spent", ascending=True),  # ascending so largest is at top
+        cat_df,
         x="spent",
         y="category",
         orientation="h",
-        text=cat_df.sort_values("spent", ascending=True)["spent"].apply(
-            lambda v: f"SGD {v:,.0f}"
-        ),
+        text=cat_df["spent"].apply(lambda v: f"SGD {v:,.0f}"),
         labels={"spent": "SGD", "category": ""},
         color="category",
-        color_discrete_sequence=_PALETTE,
+        color_discrete_map=_CATEGORY_COLOURS,
     )
-    fig.update_traces(textposition="outside", showlegend=False)
+    fig.update_traces(textposition="outside", cliponaxis=False, showlegend=False)
+    fig.update_yaxes(categoryorder="total ascending")  # longest bar at the top
     fig.update_layout(
         title="Spend by Category",
         margin=dict(l=0, r=80, t=40, b=0),
@@ -61,25 +75,24 @@ def build_category_share_bar(share_df: pd.DataFrame) -> go.Figure:
     if share_df.empty:
         return _empty_figure("No expense data for selected filters.")
 
-    df = share_df.sort_values("share_pct", ascending=True)
-
     fig = px.bar(
-        df,
+        share_df,
         x="share_pct",
         y="category",
         orientation="h",
-        text=df["share_pct"].apply(lambda v: f"{v:.1f}%"),
+        text=share_df["share_pct"].apply(lambda v: f"{v:.1f}%"),
         labels={"share_pct": "% of Total Spend", "category": ""},
         color="category",
-        color_discrete_sequence=_PALETTE,
+        color_discrete_map=_CATEGORY_COLOURS,
     )
-    fig.update_traces(textposition="outside", showlegend=False)
+    fig.update_traces(textposition="outside", cliponaxis=False, showlegend=False)
+    fig.update_yaxes(categoryorder="total ascending")  # longest bar at the top
     fig.update_layout(
         title="Category Share of Total Spend",
         margin=dict(l=0, r=60, t=40, b=0),
         height=380,
         showlegend=False,
-        xaxis=dict(ticksuffix="%", range=[0, max(df["share_pct"]) * 1.25]),
+        xaxis=dict(ticksuffix="%", range=[0, max(share_df["share_pct"]) * 1.25]),
         xaxis_title="",
     )
     return fig
@@ -102,13 +115,14 @@ def build_monthly_trend_bar(trend_df: pd.DataFrame) -> go.Figure:
         color="category",
         barmode="stack",
         labels={"spent": "SGD", "month": "Month", "category": "Category"},
-        color_discrete_sequence=_PALETTE,
+        color_discrete_map=_CATEGORY_COLOURS,
     )
     fig.update_layout(
         title="Monthly Spending Trend",
         margin=dict(l=0, r=0, t=40, b=0),
         height=380,
         legend=dict(orientation="h", yanchor="bottom", y=-0.45),
+        xaxis=_MONTH_AXIS,
         xaxis_title="",
     )
     return fig
@@ -131,7 +145,7 @@ def build_daily_spend_bar(daily_df: pd.DataFrame) -> go.Figure:
         color="category",
         barmode="stack",
         labels={"spent": "SGD", "day": "Day of Month", "category": "Category"},
-        color_discrete_sequence=_PALETTE,
+        color_discrete_map=_CATEGORY_COLOURS,
     )
     fig.update_layout(
         title="Daily Spending",
@@ -154,25 +168,25 @@ def build_top_merchants_bar(merch_df: pd.DataFrame) -> go.Figure:
     if merch_df.empty:
         return _empty_figure("No merchant data for selected filters.")
 
-    df = merch_df.sort_values("total", ascending=True)
-
     fig = px.bar(
-        df,
+        merch_df,
         x="total",
         y="merchant",
         orientation="h",
         color="category",
-        text=df["total"].apply(lambda v: f"SGD {v:,.0f}"),
+        text=merch_df["total"].apply(lambda v: f"SGD {v:,.0f}"),
         labels={"total": "SGD", "merchant": "", "category": "Category"},
         hover_data={"txns": True},
-        color_discrete_sequence=_PALETTE,
+        color_discrete_map=_CATEGORY_COLOURS,
     )
-    fig.update_traces(textposition="outside")
+    # No legend: it would cover the lowest bars, and the chart beside this one
+    # shows the same colours.
+    fig.update_traces(textposition="outside", cliponaxis=False, showlegend=False)
+    fig.update_yaxes(categoryorder="total ascending")  # longest bar at the top
     fig.update_layout(
         title="Top Merchants by Spend",
         margin=dict(l=0, r=80, t=40, b=0),
         height=380,
-        legend=dict(orientation="h", yanchor="bottom", y=-0.45),
         xaxis_title="",
     )
     return fig
@@ -216,6 +230,7 @@ def build_income_vs_spend_bar(df_month_scope: pd.DataFrame) -> go.Figure:
         margin=dict(l=0, r=0, t=40, b=0),
         height=340,
         legend=dict(orientation="h", yanchor="bottom", y=-0.35),
+        xaxis=_MONTH_AXIS,
         xaxis_title="",
     )
     return fig
@@ -277,7 +292,9 @@ def build_budget_vs_actual_chart(variance_df: pd.DataFrame, months: int = 1) -> 
     
     fig.update_layout(
         margin=dict(l=0, r=0, t=40, b=0),
-        legend=dict(orientation="h", yanchor="bottom", y=-0.3, xanchor="center", x=0.5)
+        legend=dict(orientation="h", yanchor="bottom", y=-0.3, xanchor="center", x=0.5),
+        # The same order as the "Spend by Category" chart beside it.
+        yaxis=dict(categoryorder="array", categoryarray=variance_df.sort_values("spent")["category"]),
     )
     return fig
 
