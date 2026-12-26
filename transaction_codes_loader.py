@@ -10,7 +10,7 @@ then bulk-insert into TransactionCodes using INSERT OR IGNORE so the loader
 is safe to re-run without creating duplicates.
 
 Usage (standalone):
-    python transaction_codes_loader.py --codes DBS_Transaction_Codes.txt --db finance.db
+    python transaction_codes_loader.py --codes "DBS Transaction Codes & Descriptions.txt" --db finance.db
 """
 
 import re

@@ -11,6 +11,7 @@ import streamlit as st
 from dataclasses import dataclass
 
 from dashboard.data import FilterState
+from dashboard.demo import is_public_demo
 from core.loader import build_code_cache, initialise_schema, load_transactions
 from core.transformer import describe_lines, extract, transform
 
@@ -42,16 +43,10 @@ def _ingest_upload(uploaded_file, db_path: str) -> tuple[int, int, list[int]]:
         conn.close()
 
 
-def render_sidebar(df_all, db_path) -> FilterState:
+def render_upload(db_path: str) -> None:
     """
-    Renders the sidebar interface and returns the current FilterState.
-
-    > A file uploader to ingest new bank CSVs, trigger the ETL pipeline, and update the database immediately.
-    > Collects user filter preferences (months, categories, transaction types) and packages them into a FilterState object.
-
-    Note: The actual application of these filters to the DataFrames is 
-    handled entirely within dashboard/data.py, preserving separation 
-    of UI and business logic.
+    The upload box in the sidebar: takes in a bank CSV, runs the ETL pipeline
+    and updates the database immediately.
     """
     with st.sidebar:
         # ── 1. The In-App File Uploader ──
@@ -73,7 +68,11 @@ def render_sidebar(df_all, db_path) -> FilterState:
             help="Drag and drop your latest CSV export here."
         )
         st.caption(
-            "Uploads are stored in this app's database. "
+            "This is a public demo with made-up data. You have your own copy: "
+            "nobody else sees your changes, and they are gone when you close or "
+            "reload the page. Please do not upload real statements."
+            if is_public_demo()
+            else "Uploads are stored in this app's database. "
             "On a public demo, do not upload real statements."
         )
 
@@ -107,8 +106,20 @@ def render_sidebar(df_all, db_path) -> FilterState:
                     st.cache_data.clear()
                     st.rerun()
 
-        st.markdown("---")
-        st.header("🔎 Filters")
+
+def render_sidebar(df_all, db_path) -> FilterState:
+    """
+    Renders the upload box and the filters, and returns the current FilterState:
+    the user's months, categories and transaction types.
+
+    Note: The actual application of these filters to the DataFrames is 
+    handled entirely within dashboard/data.py, preserving separation 
+    of UI and business logic.
+    """
+    render_upload(db_path)
+
+    st.sidebar.markdown("---")
+    st.sidebar.header("🔎 Filters")
 
     # ── Month range ───────────────────────────────────────────────────────────
     all_months = sorted(df_all["month"].unique())
@@ -128,7 +139,7 @@ def render_sidebar(df_all, db_path) -> FilterState:
 
     # ── Toggle switches ───────────────────────────────────────────────────────
     st.sidebar.markdown("---")
-    st.sidebar.markdown("#### View options")
+    st.sidebar.subheader("View options")
     show_transfers = st.sidebar.checkbox(
         "Include Transfers / PayNow",
         value=False,
@@ -145,7 +156,8 @@ def render_sidebar(df_all, db_path) -> FilterState:
         df_all["transaction_code"].notna().sum() / max(len(df_all), 1) * 100
     )
     st.sidebar.metric("🔖 Code Coverage", f"{code_cov:.0f}%")
-    st.sidebar.caption(f"`{db_path}`  ·  {len(df_all):,} total transactions")
+    source = "Your copy of the sample data" if is_public_demo() else f"`{db_path}`"
+    st.sidebar.caption(f"{source}  ·  {len(df_all):,} total transactions")
 
     return FilterState(
         selected_months=selected_months,

@@ -2,7 +2,7 @@
 core/categoriser.py
 ===================
 All categorisation constants and the 5-tier confidence system.
-Imported by etl.py (persistent mode) and app.py (session mode).
+Used by both etl.py and the dashboard.
 """
 
 import re
@@ -14,12 +14,12 @@ GENERIC_CODES: frozenset[str] = frozenset({
 
 # ── Bidirectional codes ───────────────────────────────────────────────────────
 BIDIRECTIONAL_CODES: frozenset[str] = frozenset({
-    "ICT", "GR", "GRP", "GRS", "GRC", "GRB", "IBG", "DCR", "DCRT", "PAY",
+    "ICT", "GR", "GRO", "GRP", "GRS", "GRC", "IBG", "DCR", "DCRT", "PAY",
 })
 
 # ── Cash withdrawal codes ─────────────────────────────────────────────────────
 CASH_CODES: frozenset[str] = frozenset({
-    "AWL", "WDL", "NWL", "C-WDL", "ATM",
+    "AWL", "WDL", "NWL", "C-WDL", "V-ATM", "RWDL", "QWC", "ATM",
 })
 
 # ── Merchant keyword map ──────────────────────────────────────────────────────
@@ -218,7 +218,6 @@ def categorise(
     """
     5-Tier Confidence System.
 
-    Tier 0  — Manual override:    description substring → hardcoded category
     Tier 1a — Cash code:          AWL/WDL/ATM → always 'Cash Withdrawals'
     Tier 1b — Bidirectional code: sign of amount → 'Income' or 'PayNow & FAST'
     Tier 2  — High-signal code:   known, not generic → trust DB mapping

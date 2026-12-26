@@ -8,7 +8,7 @@ from core.categoriser import categorise
 
 
 class TestTiers:
-    @pytest.mark.parametrize("code", ["AWL", "WDL", "ATM"])
+    @pytest.mark.parametrize("code", ["AWL", "WDL", "ATM", "C-WDL", "V-ATM", "RWDL", "QWC"])
     def test_cash_codes_always_mean_cash_withdrawal(self, code, code_cache):
         assert categorise(code, "ATM CASH WITHDRAWAL", -200.0, code_cache) == "Cash Withdrawals"
 
@@ -16,13 +16,17 @@ class TestTiers:
         # Description mentions a food keyword, but the code says cash
         assert categorise("AWL", "ATM AT STARBUCKS MALL", -50.0, code_cache) == "Cash Withdrawals"
 
-    @pytest.mark.parametrize("code", ["IBG", "ICT", "GR", "PAY"])
+    @pytest.mark.parametrize("code", ["IBG", "ICT", "GR", "GRO", "PAY"])
     def test_bidirectional_code_inbound_is_income(self, code, code_cache):
         assert categorise(code, "TRANSFER", 500.0, code_cache) == "Income"
 
-    @pytest.mark.parametrize("code", ["IBG", "ICT", "GR", "PAY"])
+    @pytest.mark.parametrize("code", ["IBG", "ICT", "GR", "GRO", "PAY"])
     def test_bidirectional_code_outbound_is_paynow(self, code, code_cache):
         assert categorise(code, "TRANSFER", -500.0, code_cache) == "PayNow & FAST"
+
+    def test_bill_paid_to_grab_is_transport(self, code_cache):
+        """Defect 51: GRB, "Bill Payment to GrabTaxi", was treated as a transfer to a person."""
+        assert categorise("GRB", "GRABTAXI PTE LTD", -50.0, code_cache) == "Transport"
 
     @pytest.mark.parametrize(
         "code, description, expected",

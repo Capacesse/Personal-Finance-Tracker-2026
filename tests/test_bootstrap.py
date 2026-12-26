@@ -11,6 +11,7 @@ import pytest
 
 from core import bootstrap
 from core.bootstrap import ensure_database
+from core.loader import read_transactions
 
 
 def row_count(path: str) -> int:
@@ -40,6 +41,47 @@ def test_existing_database_is_left_alone(tmp_path):
     assert row_count(path) == before
 
 
+def test_database_of_an_earlier_version_is_updated(tmp_path):
+    """
+    An older database does not say which categories the user chose. They can be
+    recognised by a category that differs from what the rules give.
+    """
+    path = str(tmp_path / "new.db")
+    ensure_database(path)
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        UPDATE Merchants SET category_id = (SELECT category_id FROM Categories WHERE name = 'Shopping')
+        WHERE  name = 'WATSONS';
+        ALTER TABLE Merchants DROP COLUMN set_by_user;
+        DROP TABLE Budgets;
+        DELETE FROM TransactionCodes WHERE code = 'ACOE';
+        """
+    )
+    conn.close()
+
+    assert ensure_database(path) is False
+
+    conn = sqlite3.connect(path)
+    marked = conn.execute("SELECT name, set_by_user FROM Merchants WHERE set_by_user > 0").fetchall()
+    assert marked == [("WATSONS", 2)]  # 2 means "probably"
+    transactions = read_transactions(conn).set_index("merchant")["category"]
+    assert transactions["WATSONS"] == "Shopping"
+    assert transactions["SPOTIFY"] == "Subscriptions"
+    assert conn.execute("SELECT COUNT(*) FROM Budgets").fetchone() == (0,)
+    assert conn.execute("SELECT COUNT(*) FROM TransactionCodes WHERE code = 'ACOE'").fetchone() == (1,)
+    conn.close()
+    assert row_count(path) == 13
+
+
+def test_empty_file_gets_tables(tmp_path):
+    """An empty file is left behind if something stops while it creates a database."""
+    path = tmp_path / "new.db"
+    path.touch()
+    assert ensure_database(str(path)) is False
+    assert row_count(str(path)) == 0
+
+
 def test_demo_database_has_transaction_codes(tmp_path):
     path = str(tmp_path / "new.db")
     ensure_database(path)
@@ -55,6 +97,20 @@ def test_failed_setup_leaves_no_half_built_database(tmp_path):
         ensure_database(path, sample_csv=tmp_path / "does_not_exist.csv")
     assert not Path(path).exists()
     assert list(tmp_path.iterdir()) == []  # no temporary file either
+
+
+def test_database_only_appears_when_it_is_complete(tmp_path, monkeypatch):
+    """Defect 8: its file was there before its tables and rows were."""
+    path = tmp_path / "new.db"
+    real_load = bootstrap.load_transactions
+
+    def load(*args):
+        assert not path.exists()
+        return real_load(*args)
+
+    monkeypatch.setattr(bootstrap, "load_transactions", load)
+    ensure_database(str(path))
+    assert row_count(str(path)) == 13
 
 
 def test_visitor_arriving_during_first_run_gets_the_full_data(tmp_path, monkeypatch):

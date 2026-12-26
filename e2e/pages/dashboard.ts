@@ -15,6 +15,7 @@ export class DashboardPage {
   readonly summaryCaption: Locator;
   readonly transactionLog: Locator;
   readonly logGrid: Locator;
+  readonly logToolbar: Locator;
   readonly logSearch: Locator;
   readonly exportButton: Locator;
 
@@ -25,6 +26,7 @@ export class DashboardPage {
     this.summaryCaption = page.getByText(/Showing [\d,]+ expense transactions/);
     this.transactionLog = page.getByTestId('stExpander').filter({ hasText: 'Full Transaction Log' });
     this.logGrid = this.transactionLog.getByTestId('stDataFrame');
+    this.logToolbar = this.logGrid.getByTestId('stElementToolbar');
     this.logSearch = this.transactionLog.getByPlaceholder('e.g. Grab, Spotify…');
     this.exportButton = this.transactionLog.getByRole('button', { name: /Export to CSV/ });
   }
@@ -35,6 +37,13 @@ export class DashboardPage {
     await this.page.goto('/');
     await expect(this.heading).toBeVisible({ timeout: 30_000 });
     await this.expectNoError();
+  }
+
+  /** Wait until Streamlit has drawn the whole page. Until then, some of it is missing or paler. */
+  async finished(): Promise<void> {
+    await expect(this.page.getByTestId('stApp')).toHaveAttribute('data-test-script-state', 'notRunning');
+    await expect(this.page.getByTestId('stPlotlyChart')).toHaveCount(7);
+    await expect(this.page.locator('.bartext').first()).toBeVisible();
   }
 
   /** Streamlit shows uncaught Python errors in a red box. There should be none. */
@@ -90,6 +99,68 @@ export class DashboardPage {
     );
   }
 
+  /**
+   * The chart labels that are too pale: less contrast than 4.5 to 1, the minimum in the
+   * accessibility guidelines (WCAG).
+   *
+   * axe cannot judge text inside a drawing, so this works it out from the two colours.
+   */
+  async paleChartLabels(): Promise<string[]> {
+    return this.page.getByTestId('stPlotlyChart').evaluateAll((charts) => {
+      const brightness = (colour: string) => {
+        const [r, g, b] = colour
+          .match(/[\d.]+/g)!
+          .map((n) => Number(n) / 255)
+          .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const page = brightness(getComputedStyle(document.querySelector('.stApp')!).backgroundColor);
+      return charts
+        .flatMap((chart) => [...chart.querySelectorAll('.main-svg text')])
+        .filter((label) => {
+          const own = brightness(getComputedStyle(label).fill);
+          return (Math.max(own, page) + 0.05) / (Math.min(own, page) + 0.05) < 4.5;
+        })
+        .map((label) => label.textContent ?? '');
+    });
+  }
+
+  /** The names on a chart's month axis that overlap each other or the legend below. */
+  async collidingMonths(title: string): Promise<string[]> {
+    const chart = this.page.getByTestId('stPlotlyChart').filter({ hasText: title });
+    return chart.evaluate((node) => {
+      const box = (element: Element) => element.getBoundingClientRect();
+      const overlap = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const months = [...node.querySelectorAll('.xtick text')];
+      return months
+        .filter((month) => [node.querySelector('.legend')!, ...months].some((other) => other !== month && overlap(box(month), box(other))))
+        .map((month) => month.textContent ?? '');
+    });
+  }
+
+  /** On a phone, an open sidebar lies on top of the page. Is it in the middle of the screen? */
+  async sidebarCoversPage(): Promise<boolean> {
+    return this.sidebar.evaluate((sidebar) =>
+      sidebar.contains(document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)),
+    );
+  }
+
+  /**
+   * Does something lie on top of this element, so that a click could miss it?
+   *
+   * Playwright's own check before a click scrolls and tries again, and by then
+   * the thing on top may be gone. This looks once, at the page as it is now.
+   */
+  async isCovered(element: Locator): Promise<boolean> {
+    return element.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return [0.1, 0.3, 0.5, 0.7, 0.9].some((part) => {
+        const top = document.elementFromPoint(box.left + part * box.width, box.top + box.height / 2);
+        return !node.contains(top);
+      });
+    });
+  }
+
   /** Sidebar footer text, e.g. "13 total transactions". */
   get totalTransactions(): Locator {
     return this.sidebar.getByText(/[\d,]+ total transactions/);
@@ -125,6 +196,11 @@ export class DashboardPage {
 
   // ── Transaction log ────────────────────────────────────────────────────────
 
+  async searchLog(text: string): Promise<void> {
+    await this.logSearch.fill(text);
+    await this.logSearch.press('Enter');
+  }
+
   async openTransactionLog(): Promise<void> {
     if (!(await this.logGrid.isVisible())) {
       await this.transactionLog.locator('summary').click();
@@ -134,7 +210,7 @@ export class DashboardPage {
 
   /**
    * Assert how many rows the log shows, using the "N rows shown" caption
-   * under the table.
+   * above the table.
    *
    * The table itself cannot be counted: it only creates the rows currently
    * scrolled into view, so a long table would look shorter than it is.
@@ -181,15 +257,23 @@ export class DashboardPage {
     await expect(this.categoryCell(merchant)).toHaveText(category);
   }
 
+  /** Change a merchant's category in the table and save it. */
+  async changeCategory(merchant: string, newCategory: string): Promise<void> {
+    await this.pickCategory(merchant, newCategory);
+    await this.page.getByRole('button', { name: 'Save Category Updates' }).click();
+    await this.expectMessageStays('Categories successfully updated in the database.');
+    await this.expectCategory(merchant, newCategory);
+  }
+
   /**
-   * Change a merchant's category in the table and save it.
+   * Choose another category for a merchant. This does NOT save it.
    *
    * Because the table is a canvas, the cell is reached the way a keyboard
    * user would: click the top-left cell, move down to the merchant's row and
    * right to the Category column, press Enter to open the dropdown, pick the
    * new value.
    */
-  async changeCategory(merchant: string, newCategory: string): Promise<void> {
+  async pickCategory(merchant: string, newCategory: string): Promise<void> {
     const HEADER_HEIGHT = 36;
     const ROW_HEIGHT = 35;
     const CATEGORY_COLUMN = 4;
@@ -214,15 +298,7 @@ export class DashboardPage {
 
     // The cell must show the new value before anything is saved.
     await expect(this.logCell(CATEGORY_COLUMN, row)).toHaveText(newCategory);
-
     await expect(this.page.getByText(/You have re-categorised 1 transaction/)).toBeVisible();
-    await this.page.getByRole('button', { name: 'Save Category Updates' }).click();
-    await this.expectMessageStays('Categories successfully updated in the database.');
-
-    // Saving reruns the page. When the row count caption is back, the save
-    // has been written and the table redrawn.
-    await expect(this.transactionLog.getByText(/[\d,]+ rows shown/)).toBeVisible();
-    await this.expectCategory(merchant, newCategory);
   }
 
   // ── Budget editor ──────────────────────────────────────────────────────────
@@ -237,9 +313,9 @@ export class DashboardPage {
   budgetCell(category: string): Locator {
     return this.budgetGrid
       .locator('tbody tr')
-      .filter({ has: this.page.locator('td[data-testid^="glide-cell-1-"]', { hasText: new RegExp(`^${category}$`) }) })
+      .filter({ has: this.page.locator('td[data-testid^="glide-cell-0-"]', { hasText: new RegExp(`^${category}$`) }) })
       .first()
-      .locator('td[data-testid^="glide-cell-2-"]');
+      .locator('td[data-testid^="glide-cell-1-"]');
   }
 
   /** Assert the limit shown for a category. The table shows plain numbers: 30, not $ 30.00. */

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { SAMPLE } from '../tests/fixtures';
 
 /**
  * Opens the public demo the way a visitor would. Run every six hours by
@@ -13,13 +14,16 @@ test('the public demo shows the dashboard', async ({ page }) => {
 
   const wakeUp = page.getByRole('button', { name: /get this app back up/ });
   const app = page.frameLocator('iframe[title="streamlitApp"]');
-  // Visitors can upload files to the demo, so only the form of the total is known.
-  const total = app.getByTestId('stMetricValue').filter({ hasText: /^SGD [\d,]+\.\d\d$/ }).first();
+  // Every visitor starts with an untouched copy of the sample data.
+  const total = app.getByTestId('stMetric').filter({ hasText: 'Total Spent' }).getByTestId('stMetricValue');
 
   await expect(async () => {
     if (await wakeUp.isVisible()) await wakeUp.click();
-    await expect(total).toBeVisible({ timeout: 10_000 });
+    await expect(total).toHaveText(SAMPLE.totalSpent, { timeout: 10_000 });
   }).toPass({ timeout: 5 * 60_000 });
+
+  // Without the setting PUBLIC_DEMO, all visitors would share one database.
+  await expect(app.getByText(/You have your own copy/)).toBeVisible();
 
   // Streamlit shows an uncaught Python error in a red box.
   await expect(app.getByTestId('stException')).toHaveCount(0);

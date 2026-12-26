@@ -5,8 +5,8 @@ All data access for the dashboard.  No Streamlit UI code lives here —
 only queries, caching, and DataFrame transformations.
 
 Design rules:
-  • Every public function is decorated with @st.cache_data so results
-    are reused across reruns unless the inputs change.
+  • The queries that run on every page refresh are cached. Every function
+    that saves something clears the cache.
   • All DB connections are opened and closed within the function —
     never leak a connection into the caller.
   • Filter logic lives here so charts and KPIs all work from the
@@ -22,8 +22,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from core.categoriser import categorise
-from core.loader import build_code_cache
+from core.loader import read_transactions
 
 # ── Categories that distort pure "spending" views ─────────────────────────────
 EXCLUDE_FROM_SPEND: list[str] = [
@@ -55,7 +54,7 @@ class FilterState:
 @st.cache_data(ttl=60, show_spinner=False)
 def load_all_transactions(db_path: str) -> pd.DataFrame:
     """
-    Load the full v_transactions_full view into a DataFrame.
+    Load every transaction, with its merchant and category, into a DataFrame.
     Cached for 60 seconds — stale after an ETL re-run until refresh.
 
     Extra columns added here:
@@ -67,26 +66,7 @@ def load_all_transactions(db_path: str) -> pd.DataFrame:
         return pd.DataFrame()
 
     conn = sqlite3.connect(db_path)
-    df = pd.read_sql_query(
-        """
-        SELECT t.transaction_id,
-               t.transaction_date,
-               t.amount,
-               t.description,
-               t.transaction_code,
-               tc.description  AS code_description,
-               m.name          AS merchant,
-               c.name          AS category
-        FROM   Transactions   t
-        JOIN   Merchants      m  ON t.merchant_id      = m.merchant_id
-        JOIN   Categories     c  ON m.category_id      = c.category_id
-        LEFT JOIN TransactionCodes tc ON t.transaction_code = tc.code
-        ORDER  BY t.transaction_date DESC
-        """,
-        conn,
-        parse_dates=["transaction_date"],
-    )
-    df["category"] = _category_per_transaction(df, build_code_cache(conn))
+    df = read_transactions(conn)
     conn.close()
 
     # Banks print the card number in the description of every card payment.
@@ -99,30 +79,6 @@ def load_all_transactions(db_path: str) -> pd.DataFrame:
     df["day"]        = df["transaction_date"].dt.day
     df["is_expense"] = df["amount"] < 0
     return df
-
-
-def _category_per_transaction(df: pd.DataFrame, code_cache: dict[str, str]) -> pd.Series:
-    """
-    The category of each transaction.
-
-    The database keeps one category per merchant: the one its first
-    transaction was given, until the user picks another. But one merchant can
-    need several, such as a friend you pay and who also pays you. So every
-    transaction is put through the category rules again, and the stored
-    category is only used where the user has changed it.
-    """
-    by_rule = pd.Series(
-        [
-            categorise(code, description, amount, code_cache)
-            for code, description, amount in zip(df["transaction_code"], df["description"], df["amount"])
-        ],
-        index=df.index,
-        dtype="str",
-    )
-    is_first = df["transaction_id"] == df.groupby("merchant")["transaction_id"].transform("min")
-    first_rule = dict(zip(df.loc[is_first, "merchant"], by_rule[is_first]))
-    changed_by_user = df["category"] != df["merchant"].map(first_rule)
-    return df["category"].where(changed_by_user, by_rule)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -273,7 +229,10 @@ def load_budgets(db_path: str) -> pd.DataFrame:
         
     conn = sqlite3.connect(db_path)
     try:
-        df = pd.read_sql_query("SELECT category, monthly_limit FROM Budgets", conn)
+        # An earlier version could save rows without a category. Leave them out.
+        df = pd.read_sql_query(
+            "SELECT category, monthly_limit FROM Budgets WHERE category IS NOT NULL", conn
+        )
     except pd.errors.DatabaseError:
         df = pd.DataFrame(columns=["category", "monthly_limit"])
     finally:
@@ -284,28 +243,40 @@ def load_budgets(db_path: str) -> pd.DataFrame:
 
 def add_missing_budget_rows(df_budgets: pd.DataFrame, categories: list[str]) -> pd.DataFrame:
     """
-    Give every category a row, with a limit of 0 if none has been saved.
+    Give every category a row, with a limit of 0 if none has been saved. The
+    rows are in alphabetical order, so that saving a limit does not move them.
 
     Without this, a category that first appears after budgets were saved would
     never get a row, and the user could not set a limit for it.
+
+    The category is also the index: editable_table() needs a label per row.
     """
     saved = set(df_budgets["category"])
     rows = df_budgets[["category", "monthly_limit"]].to_dict("records")
     rows += [{"category": c, "monthly_limit": 0.0} for c in categories if c not in saved]
-    return pd.DataFrame(rows, columns=["category", "monthly_limit"]).astype(
+    df = pd.DataFrame(rows, columns=["category", "monthly_limit"]).astype(
         {"category": "str", "monthly_limit": "float64"}
     )
+    df = df.sort_values("category")
+    return df.set_index(df["category"].rename(None))
 
 
-def save_budgets(db_path: str, df_budgets: pd.DataFrame) -> None:
+def save_budgets(db_path: str, limits: dict[str, float]) -> None:
     """
-    Overwrites the Budgets table with updated limits from the UI.
+    Save these monthly limits, given as {category: limit}. All other limits
+    stay as they are, so two people can change different ones.
     """
     conn = sqlite3.connect(db_path)
-    # Replace the whole table with the new limits
-    df_budgets.to_sql("Budgets", conn, if_exists="replace", index=False)
-    conn.commit()
-    conn.close()
+    try:
+        with conn:  # all or nothing: an error undoes every change made in here
+            for category, limit in limits.items():
+                conn.execute("DELETE FROM Budgets WHERE category = ?", (category,))
+                conn.execute(
+                    "INSERT INTO Budgets (category, monthly_limit) VALUES (?, ?)",
+                    (category, 0.0 if pd.isna(limit) else float(limit)),
+                )
+    finally:
+        conn.close()
     # Clear the Streamlit cache so the dashboard immediately reflects the new limits
     st.cache_data.clear()
 
@@ -366,25 +337,24 @@ def agg_cumulative_spend(df_expenses: pd.DataFrame) -> pd.DataFrame:
 
 def update_merchant_category(db_path: str, merchant_name: str, new_category_name: str) -> None:
     """
-    Updates the category for a specific merchant directly in the database.
+    Updates the category for a specific merchant directly in the database, and
+    notes that the user chose it. From then on it counts for all of the
+    merchant's transactions, whatever the category rules say.
     """
     conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
+    try:
+        with conn:
+            conn.execute(
+                """
+                UPDATE Merchants
+                SET    category_id = Categories.category_id, set_by_user = 1
+                FROM   Categories
+                WHERE  Categories.name = ? AND Merchants.name = ?
+                """,
+                (new_category_name, merchant_name),
+            )
+    finally:
+        conn.close()
 
-    # Look up category_id for new category
-    cursor.execute("SELECT category_id FROM Categories WHERE name = ?", (new_category_name,))
-    cat_result = cursor.fetchone()
-    
-    if cat_result:
-        new_cat_id = cat_result[0]
-        # Update merchant's linked category
-        cursor.execute(
-            "UPDATE Merchants SET category_id = ? WHERE name = ?",
-            (new_cat_id, merchant_name)
-        )
-        conn.commit()
-        
-    conn.close()
-    
     # Clear StreamLit cached data so the dashboard instantly reflects the change
     st.cache_data.clear()

@@ -6,6 +6,7 @@ temp_upload.csv
 
 # ── Secrets and API keys ───────────────────────────────────────────────────────
 .env
+.streamlit/secrets.toml
 
 # ── IDE and editor configs with potential secrets ─────────────────────────────
 .continue/

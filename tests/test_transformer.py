@@ -2,10 +2,12 @@
 Transform step: dates, amounts, merchant names, hashes, input validation.
 """
 
+from io import BytesIO
+
 import pandas as pd
 import pytest
 
-from core.transformer import _compute_hash, _normalise_merchant, describe_lines
+from core.transformer import _compute_hash, _normalise_merchant, describe_lines, extract
 from tests.conftest import DBS_HEADER, run_transform
 
 
@@ -110,6 +112,13 @@ class TestAmounts:
         assert df["description"].tolist() == ["SPOTIFY"]
         assert df.attrs["left_out"] == [3]
 
+    @pytest.mark.parametrize("raw", ["inf", "-inf", "-45.30", "nan"])
+    def test_impossible_amount_is_left_out_and_reported(self, raw):
+        """Defect 43: "inf" broke every total, and a withdrawal of -45.30 became income."""
+        df = run_transform("2025-01-02,SPOTIFY,9.99,,MST", f"2025-01-03,FAIRPRICE,{raw},,POS")
+        assert df["amount"].tolist() == [-9.99]
+        assert df.attrs["left_out"] == [3]
+
     def test_zero_amount_row_is_dropped(self):
         df = run_transform(
             "2025-01-02,BALANCE ENQUIRY,,,",
@@ -205,6 +214,12 @@ class TestMerchantNames:
 
     def test_merchant_name_is_capped_at_45_characters(self):
         assert len(_normalise_merchant("A" * 80)) <= 45
+
+
+    @pytest.mark.parametrize("description", ["#12345", "***"])
+    def test_name_is_never_blank(self, description):
+        """Defect 50: if the clean-up removed everything, the merchant had no name."""
+        assert _normalise_merchant(description) == description
 
 
 class TestReadmeExamples:
@@ -311,6 +326,28 @@ class TestInputValidation:
         )
         assert df["description"].tolist() == ["SPOTIFY"]
         assert df.attrs["left_out"] == [6]
+
+    def test_line_numbers_are_right_after_a_line_break_in_a_description(self):
+        """Defect 44: every line after it was reported one too low."""
+        df = run_transform(
+            '2025-01-02,"SPOTIFY\nSUBSCRIPTION",9.99,,MST',  # lines 2 and 3
+            "not a date,FAIRPRICE,1.00,,POS",                # line 4
+        )
+        assert df.attrs["left_out"] == [4]
+
+    @pytest.mark.parametrize(
+        "content, reason",
+        [
+            (b"", "The file is empty"),
+            (b"  \n\n", "The file is empty"),
+            (f"{DBS_HEADER}\n2025-01-02,CAF\u00c9,4.50,,POS\n".encode("cp1252"), "save it again as"),
+            (b"\x89PNG\r\n\x1a\n", "not a CSV file"),
+        ],
+    )
+    def test_file_that_is_not_a_statement_gives_a_reason(self, content, reason):
+        """Defect 47: the message was "'utf-8' codec can't decode byte 0xc9 in position 97"."""
+        with pytest.raises(ValueError, match=reason):
+            extract(BytesIO(content))
 
     def test_blank_transaction_code_is_treated_as_missing(self):
         df = run_transform("2025-01-05,GRAB* GPC-0000,18.50,,")

@@ -2,7 +2,9 @@
 -- Personal Finance Tracker — SQLite Database Schema
 -- ============================================================
 -- Design principles:
---   • 
+--   • Every fact is stored once: a transaction points to its merchant,
+--     and the merchant to its category.
+--   • The whole file can be run again on an existing database.
 -- ============================================================
 
 PRAGMA foreign_keys = ON;
@@ -67,7 +69,10 @@ CREATE TABLE IF NOT EXISTS Merchants (
     category_id   INTEGER NOT NULL
                   REFERENCES Categories(category_id)
                   ON UPDATE CASCADE
-                  ON DELETE RESTRICT
+                  ON DELETE RESTRICT,
+    -- Has the user chosen this category? 0: no. 1: yes.
+    -- 2: probably, in a database that is older than this column.
+    set_by_user   INTEGER NOT NULL DEFAULT 0
 );
 
 -- ------------------------------------------------------------

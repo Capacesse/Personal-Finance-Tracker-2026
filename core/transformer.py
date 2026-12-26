@@ -106,7 +106,15 @@ def extract(source: Union[str, BytesIO]) -> pd.DataFrame:
     cannot be read can be pointed out to the user.
     """
     raw = source.read() if hasattr(source, "read") else Path(source).read_bytes()
-    text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
+    try:
+        text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
+    except UnicodeDecodeError:
+        raise ValueError(
+            "This is not a CSV file in UTF-8. If you edited the statement in a "
+            'spreadsheet, save it again as "CSV UTF-8".'
+        ) from None
+    if not text.strip():
+        raise ValueError("The file is empty.")
 
     # A file may start with empty lines, so find the line the heading is on.
     body = text.lstrip()
@@ -116,7 +124,14 @@ def extract(source: Union[str, BytesIO]) -> pd.DataFrame:
     df = pd.read_csv(StringIO(body), dtype=str, keep_default_na=False, skip_blank_lines=False)
     if len(df) and not isinstance(df.index, pd.RangeIndex):
         raise ValueError("The rows have more columns than the heading.")
-    df.index = range(heading_line + 1, heading_line + 1 + len(df))
+
+    # A quoted description may contain line breaks, so a row can take up
+    # several lines.
+    lines, line = [], heading_line + 1
+    for row in df.itertuples(index=False):
+        lines.append(line)
+        line += 1 + sum(str(cell).count("\n") for cell in row)
+    df.index = lines
 
     log.info("Loaded %d raw rows.", len(df))
     return df
@@ -300,9 +315,13 @@ def _parse_amounts(raw: pd.Series) -> pd.Series:
     A blank cell means no money moved in that column, so it becomes 0. Any
     other text becomes NaN, so that the row can be reported. Reading it as 0
     would drop the row without anyone noticing.
+
+    So does "inf", and so does an amount below zero: the column already says
+    which way the money went, and a minus sign would turn spending into income.
     """
     text = raw.mask(raw.str.match(_THOUSANDS), raw.str.replace(",", ""))
-    return pd.to_numeric(text, errors="coerce").mask(raw == "", 0.0)
+    amounts = pd.to_numeric(text, errors="coerce").mask(raw == "", 0.0)
+    return amounts.where((amounts >= 0) & (amounts < float("inf")))
 
 
 def _compute_hash(
@@ -362,5 +381,7 @@ def _normalise_merchant(description: str) -> str:
     # 5. Existing logic: Noise tokens
     name = _NOISE.sub("", name)
 
-    # 6. Existing logic: Whitespace + length cap
-    return _WHITESPACE.sub(" ", name).strip()[:45]
+    # 6. Existing logic: Whitespace + length cap. If nothing is left, as with
+    #    "#12345", the description is the only name there is.
+    name = _WHITESPACE.sub(" ", name).strip() or description.strip()
+    return name[:45]

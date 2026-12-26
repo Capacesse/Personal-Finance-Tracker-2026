@@ -4,8 +4,8 @@ core/bootstrap.py
 First-run setup. If no database exists yet, build one from the bundled
 sample CSV so the dashboard has something to show.
 
-Without this, a fresh clone or a cloud deployment starts with no database
-and the app stops at an error before the upload box is ever rendered.
+Without this, someone who opens a fresh clone or the public demo would see an
+empty page.
 """
 
 import logging
@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from core.loader import build_code_cache, initialise_schema, load_transactions
+from core.loader import build_code_cache, initialise_schema, is_up_to_date, load_transactions
 from core.transformer import extract, transform
 
 log = logging.getLogger(__name__)
@@ -36,19 +36,18 @@ def ensure_database(
     Create and seed the database if it does not exist.
 
     Returns True if a demo database was created, False if one was already
-    there. An existing database is never modified.
+    there. An existing database keeps all its data. If it was made by an
+    earlier version of the app, whatever that version lacks is added.
 
     Safe when several visitors arrive at once: the database is built under a
     temporary name and only renamed when it is complete, so nobody can open
     one that exists but has no tables or rows yet.
     """
     target = Path(db_path)
-    if target.exists():
-        return False
-
     with _BUILD_LOCK:
         # Another visitor may have finished building it while this one waited.
         if target.exists():
+            _update(target, codes_path)
             return False
 
         log.info("No database at %s, building demo data from %s", target, sample_csv)
@@ -60,16 +59,7 @@ def ensure_database(
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         try:
-            initialise_schema(conn)
-
-            if Path(codes_path).exists():
-                # Imported here because the module lives at the repo root.
-                from transaction_codes_loader import (
-                    parse_codes_file,
-                    seed_transaction_codes,
-                )
-                seed_transaction_codes(conn, parse_codes_file(str(codes_path)))
-
+            _create_tables(conn, codes_path)
             clean_df = transform(extract(str(sample_csv)))
             load_transactions(conn, clean_df, build_code_cache(conn))
             conn.commit()
@@ -80,3 +70,25 @@ def ensure_database(
         conn.close()
         building.replace(target)
         return True
+
+
+def _create_tables(conn: sqlite3.Connection, codes_path: Path) -> None:
+    """Add every table, column and bank code that is not there yet."""
+    initialise_schema(conn)
+    if Path(codes_path).exists():
+        # Imported here because the module lives at the repo root.
+        from transaction_codes_loader import parse_codes_file, seed_transaction_codes
+
+        seed_transaction_codes(conn, parse_codes_file(str(codes_path)))
+
+
+def _update(database: Path, codes_path: Path) -> None:
+    """Bring a database made by an earlier version of the app up to date."""
+    conn = sqlite3.connect(database)
+    conn.row_factory = sqlite3.Row
+    try:
+        if not is_up_to_date(conn):
+            _create_tables(conn, codes_path)
+            conn.commit()
+    finally:
+        conn.close()

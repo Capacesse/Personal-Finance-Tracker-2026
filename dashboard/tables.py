@@ -2,15 +2,16 @@
 dashboard/tables.py
 ===================
 Interactive data tables for the dashboard.
-Receives pre-filtered DataFrames.
-Does no filtering itself.
+Receives DataFrames with the sidebar's filters already applied. Only the
+search in the log is done here.
 """
 
-import time
+import sqlite3
 
 import pandas as pd
 import streamlit as st
-from dashboard.data import update_merchant_category
+from dashboard.data import load_all_transactions, update_merchant_category
+from dashboard.editing import editable_table, edits_saved, just_saved
 
 _LOG_COLS = {
     "transaction_date": "Date",
@@ -42,7 +43,7 @@ def render_transaction_log(df: pd.DataFrame, valid_categories: list[str], db_pat
                 label_visibility="collapsed"
             )
             
-        display = df.sort_values("transaction_date", ascending=False).copy()
+        display = df.set_index("transaction_id").sort_values("transaction_date", ascending=False)
         if search:
             # regex=False: characters such as ( and * are searched for as typed
             mask = (
@@ -67,11 +68,16 @@ def render_transaction_log(df: pd.DataFrame, valid_categories: list[str], db_pat
                 width="stretch"
             )
 
+        # This line also keeps the table's own buttons, which appear just above
+        # it, away from the export button.
+        st.caption(f"{len(display):,} rows shown")
+
         # Inline editor
-        edited_df = st.data_editor(
+        edits = editable_table(
+            "txn_log",
             formatted_display,
+            "Category",
             width="stretch",
-            hide_index=True,
             height=420,
             disabled=["Date", "Amount (SGD)", "Code", "Merchant", "Description"], # Lock disabled columns
             column_config={
@@ -81,35 +87,33 @@ def render_transaction_log(df: pd.DataFrame, valid_categories: list[str], db_pat
                     required=True
                 )
             },
-            key="txn_log_editor"
         )
-        
-        # Compare  original dataframe with edited one to find rows that changed
-        changes_mask = edited_df["Category"] != formatted_display["Category"]
-        changes_df = edited_df[changes_mask]
 
-        # Saving refreshes the page more than once, so the message is shown on
-        # every refresh in the next few seconds, not only on the first.
-        if time.time() - st.session_state.get("categories_saved_at", 0) < 5:
+        if just_saved("txn_log"):
             st.success("✅ Categories successfully updated in the database.")
 
-        if not changes_df.empty:
-            st.warning(f"You have re-categorised {len(changes_df)} transaction(s).")
+        if edits:
+            hidden = len(set(edits) - set(display.index))
+            st.warning(
+                f"You have re-categorised {len(edits)} transaction(s)"
+                + (f", {hidden} of them not shown in this table." if hidden else ".")
+            )
             if st.button("Save Category Updates", type="primary"):
-                # Apply changes to the database
-                for _, row in changes_df.iterrows():
-                    update_merchant_category(db_path, row["Merchant"], row["Category"])
-                
-                st.session_state["categories_saved_at"] = time.time()
-                st.rerun()
-        else:
-            st.caption(f"{len(display):,} rows shown")
+                merchants = load_all_transactions(db_path).set_index("transaction_id")["merchant"]
+                try:
+                    for transaction_id, category in edits.items():
+                        update_merchant_category(db_path, merchants.get(transaction_id), category)
+                except sqlite3.Error as error:
+                    st.error(f"The categories were not saved ({error}). Please try again.")
+                else:
+                    edits_saved("txn_log")
+                    st.rerun()
 
 def render_uncategorised_review(df_all: pd.DataFrame) -> None:
     """
     Actionable grouped table of uncategorised transactions.
     """
-    st.subheader("🔎 Uncategorised Transactions")
+    st.header("🔎 Uncategorised Transactions")
  
     raw_uncat = df_all[df_all["category"] == "Uncategorised"].copy()
  
@@ -121,8 +125,8 @@ def render_uncategorised_review(df_all: pd.DataFrame) -> None:
     st.warning(
         f"**{len(raw_uncat)} uncategorised transactions** totalling "
         f"SGD {total_amount:,.2f}.  "
-        "Add keywords to `core/categoriser.py → MERCHANT_CATEGORY_MAP` "
-        "and re-run `python etl.py --reset`."
+        "Choose their category in the transaction log below, or add keywords to "
+        "`core/categoriser.py → MERCHANT_CATEGORY_MAP`."
     )
  
     summary = (

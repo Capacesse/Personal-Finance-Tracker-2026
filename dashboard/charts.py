@@ -6,6 +6,10 @@ No st.* calls anywhere in this file — keeps charts testable
 and reusable in app.py without modification.
 
 All functions expect pre-aggregated DataFrames from dashboard/data.py.
+
+Every figure also says in words what it shows, in fig.layout.meta. A screen
+reader reads this text out. Without it, people who cannot see the chart only
+hear loose numbers.
 """
 
 import pandas as pd
@@ -27,8 +31,9 @@ _COLOURS = [
 _CATEGORY_COLOURS = dict(zip(_CATEGORIES, _COLOURS))
 
 # "2025-01" is the name of a month. Without this, Plotly reads it as a date and
-# labels a single month "00:00:00 Jan 1, 2025".
-_MONTH_AXIS = dict(type="category", categoryorder="category ascending")
+# labels a single month "00:00:00 Jan 1, 2025". With many months, only some are
+# named: upright, the names would reach into the legend below.
+_MONTH_AXIS = dict(type="category", categoryorder="category ascending", nticks=7, tickangle=0)
 
 
 def build_category_bar(cat_df: pd.DataFrame) -> go.Figure:
@@ -61,7 +66,7 @@ def build_category_bar(cat_df: pd.DataFrame) -> go.Figure:
         showlegend=False,
         xaxis_title="",
     )
-    return fig
+    return _in_words(fig, [f"{c} {_sgd(v)}" for c, v in zip(cat_df["category"], cat_df["spent"])])
 
 
 def build_category_share_bar(share_df: pd.DataFrame) -> go.Figure:
@@ -95,7 +100,7 @@ def build_category_share_bar(share_df: pd.DataFrame) -> go.Figure:
         xaxis=dict(ticksuffix="%", range=[0, max(share_df["share_pct"]) * 1.25]),
         xaxis_title="",
     )
-    return fig
+    return _in_words(fig, [f"{c} {v:.1f}%" for c, v in zip(share_df["category"], share_df["share_pct"])])
 
 
 def build_monthly_trend_bar(trend_df: pd.DataFrame) -> go.Figure:
@@ -125,7 +130,7 @@ def build_monthly_trend_bar(trend_df: pd.DataFrame) -> go.Figure:
         xaxis=_MONTH_AXIS,
         xaxis_title="",
     )
-    return fig
+    return _in_words(fig, [f"{month} {_sgd(v)}" for month, v in trend_df.groupby("month")["spent"].sum().items()])
 
 
 def build_daily_spend_bar(daily_df: pd.DataFrame) -> go.Figure:
@@ -155,7 +160,7 @@ def build_daily_spend_bar(daily_df: pd.DataFrame) -> go.Figure:
         xaxis=dict(dtick=1),
         xaxis_title="",
     )
-    return fig
+    return _in_words(fig, [f"day {day} {_sgd(v)}" for day, v in daily_df.groupby("day")["spent"].sum().items()])
 
 
 def build_top_merchants_bar(merch_df: pd.DataFrame) -> go.Figure:
@@ -189,7 +194,7 @@ def build_top_merchants_bar(merch_df: pd.DataFrame) -> go.Figure:
         height=380,
         xaxis_title="",
     )
-    return fig
+    return _in_words(fig, [f"{m} {_sgd(v)}" for m, v in zip(merch_df["merchant"], merch_df["total"])])
 
 
 def build_income_vs_spend_bar(df_month_scope: pd.DataFrame) -> go.Figure:
@@ -233,10 +238,26 @@ def build_income_vs_spend_bar(df_month_scope: pd.DataFrame) -> go.Figure:
         xaxis=_MONTH_AXIS,
         xaxis_title="",
     )
-    return fig
+    months = combined.pivot_table(index="month", columns="type", values="value", fill_value=0).reindex(
+        columns=["Income", "Spend"], fill_value=0
+    )
+    return _in_words(fig, [
+        f"{month} income {_sgd(row['Income'])}, spend {_sgd(row['Spend'])}" for month, row in months.iterrows()
+    ])
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
+
+def _sgd(amount: float) -> str:
+    return f"SGD {amount:,.0f}"
+
+
+def _in_words(fig: go.Figure, facts: list[str], most: int = 31) -> go.Figure:
+    """Adds the text for screen readers: the title, and then what the bars show."""
+    shown = facts[:most] + ([f"and {len(facts) - most} more"] if len(facts) > most else [])
+    fig.layout.meta = f"{fig.layout.title.text}: {'; '.join(shown)}."
+    return fig
+
 
 def _empty_figure(message: str) -> go.Figure:
     """
@@ -254,6 +275,7 @@ def _empty_figure(message: str) -> go.Figure:
         xaxis=dict(visible=False),
         yaxis=dict(visible=False),
         margin=dict(l=0, r=0, t=0, b=0),
+        meta=message,
     )
     return fig
 
@@ -264,7 +286,7 @@ def build_budget_vs_actual_chart(variance_df: pd.DataFrame, months: int = 1) -> 
     months: how many months both figures cover, shown in the title.
     """
     if variance_df.empty:
-        return px.bar(title="No budget data available")
+        return px.bar(title="No budget data available").update_layout(meta="No budget data available")
 
     # Reshape the data for Plotly Express grouped bars
     plot_df = variance_df.melt(
@@ -296,7 +318,11 @@ def build_budget_vs_actual_chart(variance_df: pd.DataFrame, months: int = 1) -> 
         # The same order as the "Spend by Category" chart beside it.
         yaxis=dict(categoryorder="array", categoryarray=variance_df.sort_values("spent")["category"]),
     )
-    return fig
+    return _in_words(fig, [
+        f"{row.category} {_sgd(row.spent)} of {_sgd(row.monthly_limit)}" if row.monthly_limit
+        else f"{row.category} {_sgd(row.spent)}, no limit set"
+        for row in variance_df.sort_values("spent", ascending=False).itertuples()
+    ])
 
 
 def build_cumulative_spend_chart(cum_df: pd.DataFrame) -> go.Figure:
@@ -304,7 +330,7 @@ def build_cumulative_spend_chart(cum_df: pd.DataFrame) -> go.Figure:
     Returns an area chart showing cumulative spend over time.
     """
     if cum_df.empty:
-        return px.area(title="No data for cumulative spend")
+        return px.area(title="No data for cumulative spend").update_layout(meta="No data for cumulative spend")
 
     fig = px.area(
         cum_df,
@@ -316,4 +342,5 @@ def build_cumulative_spend_chart(cum_df: pd.DataFrame) -> go.Figure:
     )
     
     fig.update_layout(margin=dict(l=0, r=0, t=40, b=0))
-    return fig
+    last = cum_df.iloc[-1]
+    return _in_words(fig, [f"{_sgd(last['cumulative_spend'])} by {pd.Timestamp(last['transaction_date']):%Y-%m-%d}"])

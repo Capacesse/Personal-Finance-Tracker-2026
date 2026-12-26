@@ -3,9 +3,12 @@ Dashboard data layer: the filtered views and aggregations behind the charts.
 These functions take DataFrames, so they are tested without starting Streamlit.
 """
 
+import sqlite3
+
 import pandas as pd
 import pytest
 
+from core import categoriser
 from dashboard.data import (
     FilterState,
     add_missing_budget_rows,
@@ -155,21 +158,46 @@ class TestAggregations:
         assert cum["cumulative_spend"].is_monotonic_increasing
 
 
+def limits(db_path: str) -> dict[str, float]:
+    return load_budgets(db_path).set_index("category")["monthly_limit"].to_dict()
+
+
 class TestBudgets:
     def test_budgets_round_trip_through_database(self, loaded_db):
-        budgets = pd.DataFrame(
-            {"category": ["Food & Drink", "Transport"], "monthly_limit": [100.0, 20.0]}
-        )
-        save_budgets(loaded_db, budgets)
-        loaded = load_budgets(loaded_db).set_index("category")["monthly_limit"].to_dict()
-        assert loaded == {"Food & Drink": 100.0, "Transport": 20.0}
+        save_budgets(loaded_db, {"Food & Drink": 100.0, "Transport": 20.0})
+        assert limits(loaded_db) == {"Food & Drink": 100.0, "Transport": 20.0}
+
+    def test_saving_one_limit_leaves_the_others_alone(self, loaded_db):
+        save_budgets(loaded_db, {"Food & Drink": 100.0, "Transport": 20.0})
+        save_budgets(loaded_db, {"Transport": 30.0})
+        assert limits(loaded_db) == {"Food & Drink": 100.0, "Transport": 30.0}
+
+    def test_emptied_limit_counts_as_no_limit(self, loaded_db):
+        save_budgets(loaded_db, {"Transport": 20.0})
+        save_budgets(loaded_db, {"Transport": None})
+        assert limits(loaded_db) == {"Transport": 0.0}
+
+    def test_failed_save_keeps_every_limit(self, loaded_db):
+        """Defect 39: a save that failed halfway erased all limits."""
+        save_budgets(loaded_db, {"Food & Drink": 100.0, "Transport": 20.0})
+        with pytest.raises(ValueError):
+            save_budgets(loaded_db, {"Food & Drink": 150.0, "Transport": "not a number"})
+        assert limits(loaded_db) == {"Food & Drink": 100.0, "Transport": 20.0}
+
+    def test_rows_without_a_category_are_ignored(self, loaded_db):
+        """Defect 42: earlier versions could save a limit without a category."""
+        conn = sqlite3.connect(loaded_db)
+        conn.execute("INSERT INTO Budgets (category, monthly_limit) VALUES (NULL, 50.0)")
+        conn.commit()
+        conn.close()
+        assert limits(loaded_db) == {}
 
     def test_missing_categories_get_a_row_and_saved_limits_are_kept(self):
         saved = pd.DataFrame({"category": ["Transport"], "monthly_limit": [30.0]})
-        table = add_missing_budget_rows(saved, ["Transport", "Utilities"])
+        table = add_missing_budget_rows(saved, ["Utilities", "Transport", "Food & Drink"])
         assert table.to_dict("list") == {
-            "category": ["Transport", "Utilities"],
-            "monthly_limit": [30.0, 0.0],
+            "category": ["Food & Drink", "Transport", "Utilities"],  # always alphabetical
+            "monthly_limit": [0.0, 30.0, 0.0],
         }
 
     def test_limits_are_multiplied_by_the_number_of_months(self, df_all):
@@ -197,6 +225,25 @@ class TestCategoryOverride:
         load_all_transactions.clear()
         df = load_all_transactions(loaded_db)
         assert df.loc[df["merchant"] == "WATSONS", "category"].tolist() == ["Shopping"]
+
+    @pytest.mark.parametrize("category", ["PayNow & FAST", "Income"])
+    def test_every_category_can_be_chosen_for_someone_you_pay_and_who_pays_you(self, loaded_db, category):
+        """Defect 41: choosing the category of the first transfer changed nothing."""
+        _ingest_upload(
+            make_csv("2025-02-01,ALEX TAN,20.00,,ICT", "2025-02-02,ALEX TAN,,50.00,ICT"), loaded_db
+        )
+        update_merchant_category(loaded_db, "ALEX TAN", category)
+        load_all_transactions.clear()
+        df = load_all_transactions(loaded_db)
+        assert df.loc[df["merchant"] == "ALEX TAN", "category"].tolist() == [category] * 2
+
+    def test_new_keyword_counts_without_a_reset(self, loaded_db, monkeypatch):
+        """The dashboard advises adding a keyword. It must work on data that is already loaded."""
+        _ingest_upload(make_csv("2025-02-01,LIAN HUAT TRADING,20.00,,MST"), loaded_db)
+        monkeypatch.setitem(categoriser.MERCHANT_CATEGORY_MAP, "lian huat", "Shopping")
+        load_all_transactions.clear()
+        df = load_all_transactions(loaded_db)
+        assert df.loc[df["merchant"] == "LIAN HUAT TRADING", "category"].tolist() == ["Shopping"]
 
     def test_unknown_category_name_changes_nothing(self, loaded_db):
         update_merchant_category(loaded_db, "WATSONS", "Not A Real Category")

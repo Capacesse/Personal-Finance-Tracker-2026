@@ -34,7 +34,7 @@ A fully local, privacy-first pipeline that:
 5. **Visualises** your spending in an interactive Streamlit dashboard
 6. **Sets and tracks** monthly budget limits via an interactive UI that writes directly to the SQLite database
 
-No credentials shared. When you run it locally, your data never leaves your machine, and card numbers are masked on screen and in exports. The hosted demo uses made-up sample data only.
+No credentials shared. When you run it locally, your data never leaves your machine, and card numbers are masked on screen and in exports. The hosted demo uses made-up sample data only, and every visitor works on their own copy of it.
 
 ---
 
@@ -93,10 +93,11 @@ Categories ──< Merchants ──< Transactions >── TransactionCodes
 ```
 
 - `Categories` — budget categories (Food & Drink, Transport, etc.)
-- `Merchants` — canonical merchant names, each linked to one category
+- `Merchants` — canonical merchant names, each linked to one category, and whether you chose it yourself
 - `TransactionCodes` — all 928 DBS codes with their category mappings
 - `Transactions` — one row per transaction, with a `UNIQUE` hash constraint
-- `v_transactions_full` — pre-joined view for dashboard queries
+- `Budgets` — your monthly limit per category
+- `v_transactions_full` — pre-joined view for your own queries
 
 ---
 
@@ -107,9 +108,12 @@ The dashboard package is fully modular — each file has a single responsibility
 ```
 dashboard/
 ├── data.py      # All DB queries and DataFrame aggregations
+├── demo.py      # An own copy of the data for every visitor of the public demo
+├── editing.py   # Editable tables that keep unsaved changes
 ├── filters.py   # Sidebar UI → FilterState dataclass
 ├── charts.py    # Pure functions: DataFrame in, Plotly figure out
 ├── kpis.py      # KPI metric row
+├── style.py     # Corrections to Streamlit's look, so that everyone can read the page
 └── tables.py    # Transaction log and uncategorised review
 ```
 
@@ -186,18 +190,30 @@ Transaction Date, Description, Withdrawal Amount, Deposit Amount, Transaction Co
 ### 6. Run the ETL pipeline
 
 ```bash
-# First run — builds the database from scratch
+# First run — replaces the sample data with your own
 python etl.py --csv bank_export.csv --reset
 
 # Subsequent runs — appends new transactions, skips duplicates
 python etl.py --csv bank_export.csv
 ```
 
+`--reset` starts again from that one file. The categories and budgets you have set in the dashboard are kept.
+
 ### 7. Launch the dashboard
 
 ```bash
 streamlit run app.py
 ```
+
+### 8. Put a demo online (optional)
+
+To host the app for others on Streamlit Community Cloud, add this line to the app's secrets:
+
+```toml
+PUBLIC_DEMO = "1"
+```
+
+Every visitor then works on their own copy of the sample data, which is deleted after the visit. Leave the line out when you use the app yourself, or your data will not be kept.
 
 ---
 
@@ -207,8 +223,8 @@ The project has two automated test suites, both run by GitHub Actions on every p
 
 | Suite | Tool | Tests | What it checks |
 | ----- | ---- | ----- | -------------- |
-| Unit | pytest | 189 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup, and the whole page without a browser |
-| Browser | Playwright (TypeScript) | 33 | The running dashboard in Chromium: KPI values, chart labels and order, sidebar filters, search, CSV export, category editing, statement upload, budget editor |
+| Unit | pytest | 252 | Date parsing, amount signs, merchant cleaning, the categorisation tiers, deduplication, database totals, filter and budget logic, uploads, first-run setup, the command line, the whole page without a browser, and ten years of data |
+| Browser | Playwright (TypeScript) | 43 | The running dashboard in Chromium: KPI values, chart labels and order, sidebar filters, search, CSV export, category editing, statement upload, budget editor, two visitors at once, the page on a phone, and accessibility (with axe) |
 
 ```bash
 # Unit tests
@@ -222,9 +238,9 @@ npx playwright install chromium
 npx playwright test
 ```
 
-Testing has uncovered 35 defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
+Testing has uncovered 56 defects so far, and all are fixed. Each has a regression test, checked by putting the defect back and confirming that the test fails. See [TESTING.md](TESTING.md) for the test approach, the defect log, and what is not covered.
 
-19 of the defects were found in an experiment that used this app: [Can you rely on AI-written tests?](https://github.com/Capacesse/AI-Test-Evaluation-2026)
+34 of the defects were found in an experiment that used this app: [Can you rely on AI-written tests?](https://github.com/Capacesse/AI-Test-Evaluation-2026)
 
 ---
 
@@ -242,9 +258,12 @@ Personal-Finance-Tracker-2026/
 │
 ├── dashboard/                          # Modular dashboard package
 │   ├── data.py                         # DB queries and aggregations
+│   ├── demo.py                         # An own copy of the data for every demo visitor
+│   ├── editing.py                      # Editable tables that keep unsaved changes
 │   ├── filters.py                      # Sidebar → FilterState
 │   ├── charts.py                       # Pure Plotly figure factory
 │   ├── kpis.py                         # KPI metric row
+│   ├── style.py                        # Darker text, and figures that are never cut off
 │   └── tables.py                       # Transaction log + uncategorised review
 │
 ├── tests/                              # pytest unit tests
@@ -266,7 +285,6 @@ Personal-Finance-Tracker-2026/
 ├── app.py                              # Streamlit dashboard entry point
 ├── etl.py                              # CLI pipeline entry point
 ├── transaction_codes_loader.py         # DBS code reference seeder
-├── diagnose.py                         # Data quality audit tool
 │
 ├── DBS Transaction Codes & Descriptions.txt
 ├── bank_export_sample.csv
@@ -288,6 +306,7 @@ bank_export.csv    # your real transaction data
 temp_upload.csv    # legacy temp file from older versions
 *.db               # the SQLite database
 .env               # secrets and API keys
+.streamlit/secrets.toml
 ```
 
 ---

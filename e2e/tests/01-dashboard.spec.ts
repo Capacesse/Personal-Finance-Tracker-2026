@@ -68,3 +68,12 @@ test.describe('On a small laptop screen', () => {
     await expect(chart.locator('.xtick')).toHaveText(['2025-01']);
   });
 });
+
+test.describe('On a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('the sidebar does not cover the page', async ({ dashboard }) => {
+    await expect(dashboard.heading).toBeInViewport();
+    expect(await dashboard.sidebarCoversPage()).toBe(false);
+  });
+});

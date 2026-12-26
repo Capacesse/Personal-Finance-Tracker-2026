@@ -105,8 +105,9 @@ Nothing built on top of bad data is trustworthy, so this is the foundation.
 - [x] `README.md` covers local setup clearly
 - [x] App is live at a stable Streamlit Cloud URL
 - [x] A visitor with zero Python knowledge can explore the dashboard via the URL
+- [x] What one visitor uploads or changes is invisible to all others
 
-**Scope note:** the hosted app is a demo on made-up sample data. All visitors share one database, so it is not suitable for real statements. Real use is local.
+**Scope note:** the hosted app is a demo on made-up sample data. Every visitor works on their own copy, which is deleted afterwards. It is not meant for real statements. Real use is local.
 
 ---
 
@@ -119,6 +120,7 @@ Nothing built on top of bad data is trustworthy, so this is the foundation.
 - [x] pytest unit suite for the pipeline, categoriser, loader and dashboard data layer
 - [x] Playwright (TypeScript) browser suite for the running dashboard
 - [x] GitHub Actions workflow running both suites on every push
+- [x] Accessibility checks, and a test with ten years of data
 - [x] `TESTING.md` — test approach, defect log, known limitations, what is not covered
 
 ### Acceptance Criteria
@@ -135,7 +137,6 @@ Ideas that are parked. None are in progress.
 
 **Multi-user and multi-bank**
 
-- [ ] Per-visitor data isolation on the hosted app, so friends can upload their own statements safely
 - [ ] OCBC and UOB export formats (needs real sample files)
 - [ ] Session comparison — upload two CSVs and compare them side by side
 - [ ] Shareable summary card — one-click image export of the month KPIs

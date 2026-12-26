@@ -38,6 +38,14 @@ test.describe('Transaction log', () => {
     expect(lines).toHaveLength(1 + SAMPLE.expenseRowsWithTransfers); // header + rows
   });
 
+  test('the export button stays free while the mouse is over the table', async ({ dashboard }) => {
+    // The table shows its own buttons just above itself when the mouse is over it.
+    await dashboard.logGrid.hover();
+    await expect(dashboard.logToolbar).toHaveCSS('opacity', '1'); // it fades in
+
+    expect(await dashboard.isCovered(dashboard.exportButton)).toBe(false);
+  });
+
   test('export respects the search box', async ({ dashboard, page }) => {
     await dashboard.logSearch.fill('netflix');
     await dashboard.logSearch.press('Enter');
