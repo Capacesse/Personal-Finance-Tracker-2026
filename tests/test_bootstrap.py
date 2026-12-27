@@ -53,7 +53,18 @@ def test_database_of_an_earlier_version_is_updated(tmp_path):
         """
         UPDATE Merchants SET category_id = (SELECT category_id FROM Categories WHERE name = 'Shopping')
         WHERE  name = 'WATSONS';
-        ALTER TABLE Merchants DROP COLUMN set_by_user;
+        -- Merchants as it was before the column was added
+        CREATE TEMP TABLE Saved AS SELECT merchant_id, name, category_id FROM Merchants;
+        DROP TABLE Merchants;
+        CREATE TABLE Merchants (
+            merchant_id   INTEGER PRIMARY KEY,
+            name          TEXT    NOT NULL UNIQUE,
+            category_id   INTEGER NOT NULL
+                          REFERENCES Categories(category_id)
+                          ON UPDATE CASCADE
+                          ON DELETE RESTRICT
+        );
+        INSERT INTO Merchants SELECT * FROM Saved;
         DROP TABLE Budgets;
         DELETE FROM TransactionCodes WHERE code = 'ACOE';
         """
